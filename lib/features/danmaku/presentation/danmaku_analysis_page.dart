@@ -217,105 +217,90 @@ class _DanmakuAnalysisPageState extends ConsumerState<DanmakuAnalysisPage> {
         ),
         const SizedBox(height: 12),
         InfoPanel(
+          padding: const EdgeInsets.fromLTRB(14, 10, 10, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              const Text(
-                '弹幕概览',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.ink,
-                ),
-              ),
-              const SizedBox(height: 12),
-              KpiGrid(
-                tiles: <KpiTile>[
-                  KpiTile(
-                    label: '已分析弹幕',
-                    value: fmtExact(metrics.count),
-                    unit: '条',
-                    sub: data.totalDanmaku > 0
-                        ? '视频共 ${fmtCount(data.totalDanmaku)} 条'
-                        : '共 ${data.segmentsFetched} 个分段',
-                  ),
-                  KpiTile(
-                    label: '弹幕密度',
-                    value: metrics.perMinute.toStringAsFixed(1),
-                    unit: '条/分钟',
-                    sub:
-                        '平均每秒 ${(metrics.perMinute / 60).toStringAsFixed(1)} 条',
-                  ),
-                  KpiTile(
-                    label: '峰值弹幕',
-                    value: fmtCount(metrics.peakCount),
-                    unit: '条',
-                    sub:
-                        '${fmtSec(metrics.peakStartSec)}–${fmtSec(metrics.peakEndSec)}',
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              const Divider(
-                height: 1,
-                thickness: 1,
-                color: AppColors.borderSoft,
-              ),
-              const SizedBox(height: 8),
               Row(
                 children: <Widget>[
-                  const Icon(
-                    Icons.download_rounded,
-                    size: 14,
-                    color: AppColors.muted,
-                  ),
-                  const SizedBox(width: 4),
                   const Text(
-                    '下载弹幕',
-                    style: TextStyle(fontSize: 11, color: AppColors.muted),
+                    '弹幕概览',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.ink,
+                    ),
                   ),
                   const Spacer(),
-                  Text(
-                    _saving ? '保存中…' : '${fmtExact(data.entries.length)} 条',
-                    style: const TextStyle(
-                      fontSize: 10,
+                  if (_saving)
+                    const Padding(
+                      padding: EdgeInsets.only(right: 8),
+                      child: Text(
+                        '保存中…',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: AppColors.tertiary,
+                        ),
+                      ),
+                    )
+                  else ...<Widget>[
+                    const Icon(
+                      Icons.download_rounded,
+                      size: 14,
                       color: AppColors.tertiary,
                     ),
-                  ),
+                    const SizedBox(width: 1),
+                    _DanmakuExportButton(
+                      label: 'XML',
+                      onTap: () => _download('xml'),
+                    ),
+                    _DanmakuExportButton(
+                      label: 'JSON',
+                      onTap: () => _download('json'),
+                    ),
+                    _DanmakuExportButton(
+                      label: 'TXT',
+                      onTap: () => _download('txt'),
+                    ),
+                    _DanmakuExportButton(
+                      label: 'ASS',
+                      onTap: () => _download('ass'),
+                    ),
+                  ],
                 ],
               ),
-              const SizedBox(height: 2),
+              const SizedBox(height: 9),
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Expanded(
-                    child: _DanmakuExportButton(
-                      icon: Icons.code_rounded,
-                      label: 'XML',
-                      onTap: _saving ? null : () => _download('xml'),
+                    child: _CompactMetric(
+                      label: '已分析弹幕',
+                      value: fmtExact(metrics.count),
+                      unit: '条',
+                      sub: data.totalDanmaku > 0
+                          ? '视频共 ${fmtCount(data.totalDanmaku)} 条'
+                          : '共 ${data.segmentsFetched} 个分段',
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 10),
                   Expanded(
-                    child: _DanmakuExportButton(
-                      icon: Icons.data_object_rounded,
-                      label: 'JSON',
-                      onTap: _saving ? null : () => _download('json'),
+                    child: _CompactMetric(
+                      label: '弹幕密度',
+                      value: metrics.perMinute.toStringAsFixed(1),
+                      unit: '条/分钟',
+                      sub:
+                          '平均每秒 ${(metrics.perMinute / 60).toStringAsFixed(1)} 条',
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 10),
                   Expanded(
-                    child: _DanmakuExportButton(
-                      icon: Icons.description_outlined,
-                      label: 'TXT',
-                      onTap: _saving ? null : () => _download('txt'),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: _DanmakuExportButton(
-                      icon: Icons.subtitles_outlined,
-                      label: 'ASS',
-                      onTap: _saving ? null : () => _download('ass'),
+                    child: _CompactMetric(
+                      label: '峰值弹幕',
+                      value: fmtCount(metrics.peakCount),
+                      unit: '条',
+                      sub:
+                          '${fmtSec(metrics.peakStartSec)}–${fmtSec(metrics.peakEndSec)}',
                     ),
                   ),
                 ],
@@ -346,6 +331,7 @@ class _DanmakuAnalysisPageState extends ConsumerState<DanmakuAnalysisPage> {
         ],
         const SizedBox(height: 12),
         InfoPanel(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
@@ -359,16 +345,15 @@ class _DanmakuAnalysisPageState extends ConsumerState<DanmakuAnalysisPage> {
               ),
               const SizedBox(height: 4),
               const Text(
-                '按视频时长等分 8 段，左侧为该段起点',
+                '按视频时长等分 8 段，展示各段弹幕量趋势',
                 style: TextStyle(fontSize: 10.5, color: AppColors.tertiary),
               ),
-              const SizedBox(height: 7),
-              for (int i = 0; i < metrics.buckets.length; i++)
-                DistBarRow(
-                  label: fmtSec(i * metrics.bucketSec),
-                  fraction: maxBucket > 0 ? metrics.buckets[i] / maxBucket : 0,
-                  value: '${fmtCount(metrics.buckets[i])} 条',
-                ),
+              const SizedBox(height: 8),
+              _DanmakuTrendChart(
+                buckets: metrics.buckets,
+                bucketSec: metrics.bucketSec,
+                maxValue: maxBucket,
+              ),
             ],
           ),
         ),
@@ -450,13 +435,8 @@ class _DanmakuAnalysisPageState extends ConsumerState<DanmakuAnalysisPage> {
 }
 
 class _DanmakuExportButton extends StatelessWidget {
-  const _DanmakuExportButton({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
+  const _DanmakuExportButton({required this.label, required this.onTap});
 
-  final IconData icon;
   final String label;
   final VoidCallback? onTap;
 
@@ -467,31 +447,279 @@ class _DanmakuExportButton extends StatelessWidget {
       opacity: enabled ? 1 : 0.42,
       child: Material(
         color: Colors.transparent,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(6),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          child: SizedBox(
-            height: 34,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                Icon(icon, size: 14, color: AppColors.muted),
-                const SizedBox(width: 4),
-                Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.muted,
-                  ),
-                ),
-              ],
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 7),
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                color: AppColors.muted,
+                height: 1.0,
+              ),
             ),
           ),
         ),
       ),
     );
+  }
+}
+
+class _CompactMetric extends StatelessWidget {
+  const _CompactMetric({
+    required this.label,
+    required this.value,
+    required this.unit,
+    required this.sub,
+  });
+
+  final String label;
+  final String value;
+  final String unit;
+  final String sub;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w600,
+            color: AppColors.tertiary,
+            height: 1.15,
+          ),
+        ),
+        const SizedBox(height: 3),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: <Widget>[
+              Text(
+                value,
+                maxLines: 1,
+                style: const TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.ink,
+                  height: 1.1,
+                ),
+              ),
+              if (unit.isNotEmpty) ...<Widget>[
+                const SizedBox(width: 2),
+                Text(
+                  unit,
+                  maxLines: 1,
+                  style: const TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.muted,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          sub,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 9.5,
+            color: AppColors.tertiary,
+            height: 1.15,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DanmakuTrendChart extends StatelessWidget {
+  const _DanmakuTrendChart({
+    required this.buckets,
+    required this.bucketSec,
+    required this.maxValue,
+  });
+
+  final List<int> buckets;
+  final double bucketSec;
+  final int maxValue;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: double.infinity,
+      height: 146,
+      child: CustomPaint(
+        painter: _DanmakuTrendPainter(
+          buckets: buckets,
+          bucketSec: bucketSec,
+          maxValue: maxValue,
+        ),
+      ),
+    );
+  }
+}
+
+class _DanmakuTrendPainter extends CustomPainter {
+  _DanmakuTrendPainter({
+    required this.buckets,
+    required this.bucketSec,
+    required this.maxValue,
+  });
+
+  final List<int> buckets;
+  final double bucketSec;
+  final int maxValue;
+
+  static const double _side = 10;
+  static const double _top = 22;
+  static const double _bottom = 24;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (buckets.isEmpty ||
+        size.width <= _side * 2 ||
+        size.height <= _top + _bottom) {
+      return;
+    }
+    final double plotBottom = size.height - _bottom;
+    final double plotHeight = plotBottom - _top;
+    final int peak = maxValue > 0 ? maxValue : 1;
+    final int count = buckets.length;
+    final double usableWidth = size.width - _side * 2;
+
+    final List<Offset> points = List<Offset>.generate(count, (int i) {
+      final double t = count == 1 ? 0.5 : i / (count - 1);
+      final double x = _side + usableWidth * t;
+      final double ratio = (buckets[i].clamp(0, peak)) / peak;
+      return Offset(x, plotBottom - plotHeight * ratio);
+    });
+
+    final Paint gridPaint = Paint()
+      ..color = AppColors.borderSoft
+      ..strokeWidth = 1;
+    for (final double y in <double>[
+      plotBottom,
+      plotBottom - plotHeight / 2,
+      _top,
+    ]) {
+      canvas.drawLine(
+        Offset(_side, y),
+        Offset(size.width - _side, y),
+        gridPaint,
+      );
+    }
+
+    final Path line = Path()..moveTo(points.first.dx, points.first.dy);
+    for (int i = 1; i < points.length; i++) {
+      final Offset prev = points[i - 1];
+      final Offset cur = points[i];
+      final double dx = (cur.dx - prev.dx) / 2;
+      line.cubicTo(prev.dx + dx, prev.dy, cur.dx - dx, cur.dy, cur.dx, cur.dy);
+    }
+
+    final Path fill = Path.from(line)
+      ..lineTo(points.last.dx, plotBottom)
+      ..lineTo(points.first.dx, plotBottom)
+      ..close();
+    final Paint fillPaint = Paint()
+      ..shader =
+          LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: <Color>[
+              AppColors.pink.withValues(alpha: 0.18),
+              AppColors.pink.withValues(alpha: 0.01),
+            ],
+          ).createShader(
+            Rect.fromLTRB(_side, _top, size.width - _side, plotBottom),
+          );
+    canvas.drawPath(fill, fillPaint);
+
+    final Paint linePaint = Paint()
+      ..color = AppColors.pink
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(line, linePaint);
+
+    final Paint dotFill = Paint()..color = Colors.white;
+    final Paint dotStroke = Paint()
+      ..color = AppColors.pink
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    for (int i = 0; i < points.length; i++) {
+      final Offset p = points[i];
+      canvas.drawCircle(p, 3.8, dotFill);
+      canvas.drawCircle(p, 3.8, dotStroke);
+      _paintCenteredText(
+        canvas,
+        fmtCount(buckets[i]),
+        p.dx,
+        p.dy - 13,
+        const TextStyle(
+          fontSize: 9,
+          fontWeight: FontWeight.w600,
+          color: AppColors.tertiary,
+          height: 1.0,
+        ),
+      );
+      _paintCenteredText(
+        canvas,
+        fmtSec(i * bucketSec),
+        p.dx,
+        plotBottom + 13,
+        const TextStyle(fontSize: 9.5, color: AppColors.tertiary, height: 1.0),
+        minX: 0,
+        maxX: size.width,
+      );
+    }
+  }
+
+  void _paintCenteredText(
+    Canvas canvas,
+    String text,
+    double centerX,
+    double centerY,
+    TextStyle style, {
+    double? minX,
+    double? maxX,
+  }) {
+    final TextPainter painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    double left = centerX - painter.width / 2;
+    if (minX != null && left < minX) left = minX;
+    if (maxX != null && left + painter.width > maxX) {
+      left = maxX - painter.width;
+    }
+    painter.paint(canvas, Offset(left, centerY - painter.height / 2));
+  }
+
+  @override
+  bool shouldRepaint(covariant _DanmakuTrendPainter oldDelegate) {
+    return oldDelegate.buckets != buckets ||
+        oldDelegate.bucketSec != bucketSec ||
+        oldDelegate.maxValue != maxValue;
   }
 }
 
