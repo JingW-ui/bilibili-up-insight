@@ -11,7 +11,8 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/links.dart';
 import '../../../core/widgets/brand_logo.dart';
 import '../../ai_package/domain/ai_pack.dart';
-import '../../auth/presentation/qr_login_dialog.dart';
+import '../../auth/data/bili_web_login_bridge.dart';
+import '../../auth/presentation/bilibili_login_page.dart';
 import '../../benchmark/data/subtitle_repository.dart';
 import '../../benchmark/data/up_data_repository.dart';
 import '../../../core/widgets/cached_image.dart';
@@ -53,7 +54,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   Future<void> _login() async {
-    await showQrLoginDialog(context);
+    await showBilibiliLogin(context);
   }
 
   Future<void> _logout() async {
@@ -86,6 +87,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
     if (ok != true) return;
     await ref.read(authProvider.notifier).logout();
+    await BiliWebLoginBridge.clearCookies();
     if (!mounted) return;
     _toast('已退出登录');
   }
@@ -905,8 +907,8 @@ class _LoggedOutCard extends StatelessWidget {
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              icon: const Icon(Icons.qr_code_scanner_rounded, size: 17),
-              label: const Text('扫码登录'),
+              icon: const Icon(Icons.login_rounded, size: 17),
+              label: const Text('B 站登录'),
             ),
           ),
         ],

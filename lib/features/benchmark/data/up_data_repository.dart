@@ -160,7 +160,7 @@ class UpDataRepository {
         if (pageNum == 1) {
           final String msg = '${body['message'] ?? 'code $code'}';
           if (code == -101 || code == -352 || code == -799 || code == -412) {
-            throw RelayException(code, '获取投稿列表失败：$msg（可能需要登录或触发风控校验，请扫码登录后重试）');
+            throw RelayException(code, '获取投稿列表失败：$msg（可能需要登录或触发风控校验，请登录 B 站后重试）');
           }
           throw RelayException(code, '获取投稿列表失败：$msg');
         }

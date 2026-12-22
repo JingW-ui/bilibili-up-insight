@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.webkit.CookieManager
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -90,6 +91,15 @@ class MainActivity : FlutterActivity() {
                     }
                     "asrDiagnostics" -> {
                         result.success(systemAsrDiagnostics())
+                    }
+                    "getBiliWebCookies" -> {
+                        result.success(readBiliWebCookies())
+                    }
+                    "clearBiliWebCookies" -> {
+                        CookieManager.getInstance().removeAllCookies {
+                            CookieManager.getInstance().flush()
+                            result.success(true)
+                        }
                     }
                     "systemAsrSegment" -> {
                         val pcmPath = call.argument<String>("pcmPath").orEmpty()
@@ -325,6 +335,33 @@ class MainActivity : FlutterActivity() {
             } catch (_: Exception) {
             }
         }
+    }
+
+    /** 读取应用内 WebView 完成 B 站官方登录后的 Cookie（含 HttpOnly 的 SESSDATA）。 */
+    private fun readBiliWebCookies(): Map<String, String> {
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        val values = LinkedHashMap<String, String>()
+        for (url in listOf(
+            "https://www.bilibili.com/",
+            "https://passport.bilibili.com/",
+            "https://m.bilibili.com/"
+        )) {
+            val raw = cookieManager.getCookie(url) ?: continue
+            for (chunk in raw.split(';')) {
+                val index = chunk.indexOf('=')
+                if (index <= 0) continue
+                val key = chunk.substring(0, index).trim()
+                if (key.isEmpty() || values.containsKey(key)) continue
+                val value = chunk.substring(index + 1).trim().trim('"')
+                if (value.isNotEmpty()) values[key] = value
+            }
+        }
+        return mapOf(
+            "sessdata" to (values["SESSDATA"] ?: ""),
+            "dede" to (values["DedeUserID"] ?: ""),
+            "biliJct" to (values["bili_jct"] ?: ""),
+        )
     }
 
     /** Android 13+ 是否存在可用的系统语音识别服务（离线或在线）。 */

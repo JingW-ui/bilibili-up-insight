@@ -10,7 +10,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/links.dart';
 import '../../../core/widgets/brand_logo.dart';
-import '../../auth/presentation/qr_login_dialog.dart';
+import '../../auth/presentation/bilibili_login_page.dart';
 import '../data/featured_repository.dart';
 import '../data/rising_repository.dart';
 import '../data/up_stats_repository.dart';
@@ -119,7 +119,7 @@ class _FeaturedPageState extends ConsumerState<FeaturedPage> {
   }
 
   Future<void> _login() async {
-    await showQrLoginDialog(context);
+    await showBilibiliLogin(context);
   }
 
   Future<void> _openAccount() async {

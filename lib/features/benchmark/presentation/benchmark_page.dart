@@ -11,7 +11,7 @@ import '../../../core/utils/formatters.dart';
 import '../../ai_package/data/ai_pack_builder.dart';
 import '../../ai_package/domain/ai_pack.dart';
 import '../../ai_package/presentation/pack_preview_sheet.dart';
-import '../../auth/presentation/qr_login_dialog.dart';
+import '../../auth/presentation/bilibili_login_page.dart';
 import '../data/subtitle_repository.dart';
 import '../data/up_data_repository.dart';
 import '../data/up_profile_repository.dart';
@@ -85,7 +85,7 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
   }
 
   Future<bool> _handleLogin() async {
-    final bool ok = await showQrLoginDialog(context);
+    final bool ok = await showBilibiliLogin(context);
     if (!mounted) return ok;
     if (ok) {
       await _loadExtras(force: true);
@@ -510,8 +510,8 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
                       const SizedBox(height: 12),
                       NoticePanel(
                         icon: Icons.lock_outline_rounded,
-                        text: 'B 站投稿列表接口需要登录态。扫码登录后会自动拉取近 60 天投稿（最多 12 页 / 360 条），计算近 30 天画像与前 30 天环比；若近 30 天没有新投稿，会自动扩展统计窗口到 60 天、半年或一年。',
-                        actionLabel: '扫码登录',
+                        text: 'B 站投稿列表接口需要登录态。登录后会自动拉取近 60 天投稿（最多 12 页 / 360 条），计算近 30 天画像与前 30 天环比；若近 30 天没有新投稿，会自动扩展统计窗口到 60 天、半年或一年。',
+                        actionLabel: '登录 B 站',
                         onAction: _handleLogin,
                       ),
                     ] else if (_videos == null && _loadingExtras) ...<Widget>[
@@ -558,7 +558,7 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
                         icon: Icons.error_outline_rounded,
                         text: _extrasError,
                         actionLabel: _extrasError.contains('登录')
-                            ? '重新扫码登录'
+                            ? '重新登录'
                             : '重试',
                         onAction: _extrasError.contains('登录')
                             ? () async {
@@ -753,7 +753,7 @@ class _AccountStrip extends StatelessWidget {
               border: Border.all(color: AppColors.pinkBorder),
             ),
             child: const Text(
-              '扫码登录',
+              '登录 B 站',
               style: TextStyle(
                 fontSize: 10.5,
                 fontWeight: FontWeight.w700,

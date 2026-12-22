@@ -78,8 +78,8 @@ class SubtitleSection extends StatelessWidget {
         if (!loggedIn)
           NoticePanel(
             icon: Icons.lock_outline_rounded,
-            text: 'B 站字幕列表与字幕下载仅在登录后可见。扫码登录后，可按最近投稿或某个合集批量分析字幕节奏。',
-            actionLabel: '扫码登录后开始分析',
+            text: 'B 站字幕列表与字幕下载仅在登录后可见。登录后可按最近投稿或某个合集批量分析字幕节奏。',
+            actionLabel: '登录 B 站后开始分析',
             onAction: onLogin,
           )
         else ...<Widget>[

@@ -7,7 +7,7 @@ import '../../../core/network/relay_client.dart';
 import '../../../core/platform/download_saver.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
-import '../../auth/presentation/qr_login_dialog.dart';
+import '../../auth/presentation/bilibili_login_page.dart';
 import '../../benchmark/domain/subtitle_analysis.dart';
 import '../../benchmark/presentation/widgets/bench_widgets.dart';
 import '../application/local_asr_task_manager.dart';
@@ -118,7 +118,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
   }
 
   Future<void> _login() async {
-    final bool ok = await showQrLoginDialog(context);
+    final bool ok = await showBilibiliLogin(context);
     if (ok && mounted) await _load();
   }
 
@@ -487,8 +487,8 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
       children: <Widget>[
         NoticePanel(
           icon: Icons.lock_outline_rounded,
-          text: 'B 站字幕列表与字幕内容仅在登录后可见。扫码登录后可以直接在 App 内提取、查看并保存字幕，不用再打开浏览器。',
-          actionLabel: '扫码登录',
+          text: 'B 站字幕列表与字幕内容仅在登录后可见。登录后可以直接在 App 内提取、查看并保存字幕，不用再打开浏览器。',
+          actionLabel: '登录 B 站',
           onAction: _login,
         ),
       ],

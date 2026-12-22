@@ -70,7 +70,7 @@ void main() {
     );
     await tester.pump();
     expect(find.text('未登录 B 站账号'), findsOneWidget);
-    expect(find.text('扫码登录'), findsOneWidget);
+    expect(find.text('B 站登录'), findsOneWidget);
     expect(find.text('缓存与数据'), findsOneWidget);
     expect(find.text('字幕分析默认条数'), findsOneWidget);
     final Finder settingsScroll = find.byType(Scrollable).last;
@@ -81,11 +81,11 @@ void main() {
     );
     expect(find.text('ASR 设置'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('v1.9.20 · 个人自用 Android 版'),
+      find.text('v1.9.21 · 个人自用 Android 版'),
       220,
       scrollable: settingsScroll,
     );
-    expect(find.text('v1.9.20 · 个人自用 Android 版'), findsOneWidget);
+    expect(find.text('v1.9.21 · 个人自用 Android 版'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 1));
   });

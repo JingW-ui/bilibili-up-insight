@@ -6,7 +6,7 @@ import '../../../core/auth/auth_state.dart';
 import '../../../core/network/relay_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
-import '../../auth/presentation/qr_login_dialog.dart';
+import '../../auth/presentation/bilibili_login_page.dart';
 import '../../benchmark/presentation/widgets/bench_widgets.dart';
 import '../data/favorites_repository.dart';
 import '../domain/fav_models.dart';
@@ -44,7 +44,7 @@ class _FavoritesPageState extends ConsumerState<FavoritesPage> {
     if (mid.isEmpty) {
       setState(() {
         _loading = false;
-        _error = '登录信息里缺少 UID，请在设置页重新扫码登录后再试';
+        _error = '登录信息里缺少 UID，请在设置页重新登录后再试';
       });
       return;
     }
@@ -71,7 +71,7 @@ class _FavoritesPageState extends ConsumerState<FavoritesPage> {
   }
 
   Future<void> _login() async {
-    final bool ok = await showQrLoginDialog(context);
+    final bool ok = await showBilibiliLogin(context);
     if (!mounted) return;
     if (ok) await _load();
   }
@@ -115,8 +115,8 @@ class _FavoritesPageState extends ConsumerState<FavoritesPage> {
               const SizedBox(height: 12),
               NoticePanel(
                 icon: Icons.lock_outline_rounded,
-                text: 'B 站个人收藏夹需要登录后才能查看。扫码登录后会列出你创建的全部收藏夹，进入后可查看收藏视频并分析其中的 UP 主。',
-                actionLabel: '扫码登录',
+                text: 'B 站个人收藏夹需要登录后才能查看。登录后会列出你创建的全部收藏夹，进入后可查看收藏视频并分析其中的 UP 主。',
+                actionLabel: '登录 B 站',
                 onAction: _login,
               ),
             ] else ...<Widget>[
@@ -188,7 +188,7 @@ class _FavoritesPageState extends ConsumerState<FavoritesPage> {
                 NoticePanel(
                   icon: Icons.error_outline_rounded,
                   text: _error,
-                  actionLabel: _error.contains('登录') ? '重新扫码登录' : '重试',
+                  actionLabel: _error.contains('登录') ? '重新登录' : '重试',
                   onAction: _error.contains('登录')
                       ? () async {
                           await _login();
