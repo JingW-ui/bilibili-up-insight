@@ -205,9 +205,6 @@ class _DanmakuAnalysisPageState extends ConsumerState<DanmakuAnalysisPage> {
       0,
       (int a, int b) => a > b ? a : b,
     );
-    final int maxWord = words.isEmpty ? 0 : words.first.count;
-    final List<SubtitleWordFreq> top = words.take(10).toList();
-
     return ListView(
       key: const ValueKey<String>('danmaku-analysis'),
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 40),
@@ -217,79 +214,6 @@ class _DanmakuAnalysisPageState extends ConsumerState<DanmakuAnalysisPage> {
           fallbackTitle: widget.initialTitle.isNotEmpty
               ? widget.initialTitle
               : widget.bvid,
-        ),
-        const SizedBox(height: 10),
-        InfoPanel(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  const Icon(
-                    Icons.download_rounded,
-                    size: 15,
-                    color: AppColors.muted,
-                  ),
-                  const SizedBox(width: 5),
-                  const Text(
-                    '下载弹幕',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.muted,
-                    ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    _saving
-                        ? '保存中…'
-                        : '${fmtExact(data.entries.length)} 条',
-                    style: const TextStyle(
-                      fontSize: 10,
-                      color: AppColors.tertiary,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: _DanmakuExportButton(
-                      icon: Icons.code_rounded,
-                      label: 'XML',
-                      onTap: _saving ? null : () => _download('xml'),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: _DanmakuExportButton(
-                      icon: Icons.data_object_rounded,
-                      label: 'JSON',
-                      onTap: _saving ? null : () => _download('json'),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: _DanmakuExportButton(
-                      icon: Icons.description_outlined,
-                      label: 'TXT',
-                      onTap: _saving ? null : () => _download('txt'),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: _DanmakuExportButton(
-                      icon: Icons.subtitles_outlined,
-                      label: 'ASS',
-                      onTap: _saving ? null : () => _download('ass'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
         ),
         const SizedBox(height: 12),
         InfoPanel(
@@ -331,9 +255,95 @@ class _DanmakuAnalysisPageState extends ConsumerState<DanmakuAnalysisPage> {
                   ),
                 ],
               ),
+              const SizedBox(height: 12),
+              const Divider(
+                height: 1,
+                thickness: 1,
+                color: AppColors.borderSoft,
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: <Widget>[
+                  const Icon(
+                    Icons.download_rounded,
+                    size: 14,
+                    color: AppColors.muted,
+                  ),
+                  const SizedBox(width: 4),
+                  const Text(
+                    '下载弹幕',
+                    style: TextStyle(fontSize: 11, color: AppColors.muted),
+                  ),
+                  const Spacer(),
+                  Text(
+                    _saving ? '保存中…' : '${fmtExact(data.entries.length)} 条',
+                    style: const TextStyle(
+                      fontSize: 10,
+                      color: AppColors.tertiary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: _DanmakuExportButton(
+                      icon: Icons.code_rounded,
+                      label: 'XML',
+                      onTap: _saving ? null : () => _download('xml'),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _DanmakuExportButton(
+                      icon: Icons.data_object_rounded,
+                      label: 'JSON',
+                      onTap: _saving ? null : () => _download('json'),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _DanmakuExportButton(
+                      icon: Icons.description_outlined,
+                      label: 'TXT',
+                      onTap: _saving ? null : () => _download('txt'),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _DanmakuExportButton(
+                      icon: Icons.subtitles_outlined,
+                      label: 'ASS',
+                      onTap: _saving ? null : () => _download('ass'),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
+        const SizedBox(height: 12),
+        if (words.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 12),
+          InfoPanel(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Text(
+                  '弹幕词云',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.ink,
+                  ),
+                ),
+                WordCloudCanvas(words: words, height: 230),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
         InfoPanel(
           child: Column(
@@ -362,57 +372,6 @@ class _DanmakuAnalysisPageState extends ConsumerState<DanmakuAnalysisPage> {
             ],
           ),
         ),
-        if (words.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 12),
-          InfoPanel(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Text(
-                  '弹幕词云',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.ink,
-                  ),
-                ),
-                WordCloudCanvas(words: words, height: 230),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          InfoPanel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  '高频词 Top ${top.length}',
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.ink,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '基于 ${fmtExact(metrics.count)} 条弹幕 · 取前 ${words.length} 个高频词',
-                  style: const TextStyle(
-                    fontSize: 10.5,
-                    color: AppColors.tertiary,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                for (final SubtitleWordFreq w in top)
-                  DistBarRow(
-                    label: _wordLabel(w.word),
-                    fraction: maxWord > 0 ? w.count / maxWord : 0,
-                    value: '${fmtCount(w.count)} 次',
-                  ),
-              ],
-            ),
-          ),
-        ],
       ],
     );
   }
@@ -488,9 +447,6 @@ class _DanmakuAnalysisPageState extends ConsumerState<DanmakuAnalysisPage> {
       ),
     );
   }
-
-  String _wordLabel(String word) =>
-      word.length > 6 ? '${word.substring(0, 6)}…' : word;
 }
 
 class _DanmakuExportButton extends StatelessWidget {
@@ -596,14 +552,26 @@ class _DanmakuVideoCard extends StatelessWidget {
                     ],
                   ),
                 const SizedBox(height: 5),
-                Text(
-                  '▶ ${fmtCount(data.play)} 播放 · ${fmtSec(data.duration)} · 弹幕 ${fmtCount(data.totalDanmaku)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    color: AppColors.tertiary,
-                  ),
+                Row(
+                  children: <Widget>[
+                    const Icon(
+                      Icons.play_arrow_rounded,
+                      size: 13,
+                      color: AppColors.tertiary,
+                    ),
+                    const SizedBox(width: 2),
+                    Expanded(
+                      child: Text(
+                        '${fmtCount(data.play)} 播放 · ${fmtSec(data.duration)} · 弹幕 ${fmtCount(data.totalDanmaku)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: AppColors.tertiary,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
