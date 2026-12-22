@@ -166,7 +166,7 @@ class _RecentVideoCard extends StatelessWidget {
                       '${video.play > 0 ? fmtCount(video.play) : '—'} 播放',
                       style: const TextStyle(
                         fontSize: 9.5,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w500,
                         color: AppColors.ink,
                       ),
                     ),

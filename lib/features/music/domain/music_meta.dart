@@ -22,6 +22,7 @@ class MusicMeta {
     this.favorite = false,
     this.inLibrary = false,
     this.addedAt = 0,
+    this.hiddenFromLibrary = false,
     this.mediaKind = MusicMediaKind.unknown,
   });
 
@@ -40,6 +41,9 @@ class MusicMeta {
   /// 用户通过「加入音乐」显式加入音乐库，不要求提前下载音频。
   final bool inLibrary;
   final int addedAt;
+
+  /// 用户从音乐库显式删除后隐藏该条目，避免自动收集的视频/缓存音频再次出现。
+  final bool hiddenFromLibrary;
   final MusicMediaKind mediaKind;
 
   MusicMeta copyWith({
@@ -53,6 +57,7 @@ class MusicMeta {
     bool? favorite,
     bool? inLibrary,
     int? addedAt,
+    bool? hiddenFromLibrary,
     MusicMediaKind? mediaKind,
   }) {
     return MusicMeta(
@@ -69,6 +74,7 @@ class MusicMeta {
       favorite: favorite ?? this.favorite,
       inLibrary: inLibrary ?? this.inLibrary,
       addedAt: addedAt ?? this.addedAt,
+      hiddenFromLibrary: hiddenFromLibrary ?? this.hiddenFromLibrary,
       mediaKind: mediaKind ?? this.mediaKind,
     );
   }
@@ -87,6 +93,7 @@ class MusicMeta {
     'favorite': favorite,
     'inLibrary': inLibrary,
     'addedAt': addedAt,
+    'hiddenFromLibrary': hiddenFromLibrary,
     'mediaKind': mediaKind.name,
   };
 
@@ -104,6 +111,7 @@ class MusicMeta {
     favorite: j['favorite'] == true,
     inLibrary: j['inLibrary'] == true,
     addedAt: (j['addedAt'] as num?)?.toInt() ?? 0,
+    hiddenFromLibrary: j['hiddenFromLibrary'] == true,
     mediaKind: _kindFromName('${j['mediaKind'] ?? ''}'),
   );
 }
@@ -151,6 +159,7 @@ class MusicMetaNotifier extends Notifier<Map<String, MusicMeta>> {
               favorite: meta.favorite,
               inLibrary: meta.inLibrary,
               addedAt: meta.addedAt,
+              hiddenFromLibrary: meta.hiddenFromLibrary,
               mediaKind: meta.mediaKind,
             );
           }
@@ -200,6 +209,7 @@ class MusicMetaNotifier extends Notifier<Map<String, MusicMeta>> {
       favorite: old?.favorite ?? track.favorite,
       inLibrary: old?.inLibrary ?? track.inLibrary,
       addedAt: old?.addedAt ?? track.addedAt,
+      hiddenFromLibrary: old?.hiddenFromLibrary ?? false,
       mediaKind: track.mediaKind != MusicMediaKind.unknown
           ? track.mediaKind
           : (old?.mediaKind ?? MusicMediaKind.unknown),
@@ -234,6 +244,7 @@ class MusicMetaNotifier extends Notifier<Map<String, MusicMeta>> {
         durationMs: track.durationMs > 0 ? track.durationMs : base.durationMs,
         inLibrary: true,
         addedAt: base.addedAt > 0 ? base.addedAt : now,
+        hiddenFromLibrary: false,
         mediaKind: track.mediaKind != MusicMediaKind.unknown
             ? track.mediaKind
             : base.mediaKind,
@@ -243,8 +254,14 @@ class MusicMetaNotifier extends Notifier<Map<String, MusicMeta>> {
 
   void removeFromLibrary(MusicTrack track) {
     final MusicMeta base = _baseFromTrack(track);
-    if (!base.inLibrary) return;
-    _put(base.copyWith(inLibrary: false, addedAt: 0));
+    _put(
+      base.copyWith(
+        inLibrary: false,
+        addedAt: 0,
+        favorite: false,
+        hiddenFromLibrary: true,
+      ),
+    );
   }
 
   void toggleFavorite(MusicTrack track) {

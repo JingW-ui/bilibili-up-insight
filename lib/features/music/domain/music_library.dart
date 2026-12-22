@@ -138,7 +138,11 @@ final musicLibraryProvider = FutureProvider.autoDispose<MusicLibraryData>((
     );
   }
 
-  final List<MusicTrack> tracks = merged.values.toList();
+  final List<MusicTrack> tracks = merged.values
+      .where(
+        (MusicTrack t) => !(meta[t.key]?.hiddenFromLibrary ?? false),
+      )
+      .toList();
   tracks.sort((MusicTrack a, MusicTrack b) {
     if (a.lastPlayedAt != b.lastPlayedAt) {
       return b.lastPlayedAt.compareTo(a.lastPlayedAt);

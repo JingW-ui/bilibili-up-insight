@@ -174,6 +174,45 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     }
   }
 
+  Future<void> _removeFromLibrary(MusicTrack track) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        backgroundColor: Colors.white,
+        title: const Text(
+          '从音乐库删除？',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+        ),
+        content: Text(
+          '将「${track.displayTitle}」从音乐库移除，不会删除原视频和本地缓存。',
+          style: const TextStyle(fontSize: 12.5, color: AppColors.muted),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text(
+              '删除',
+              style: TextStyle(color: AppColors.pinkDark),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      ref.read(musicMetaProvider.notifier).removeFromLibrary(track);
+      await ref.read(musicPlayerProvider.notifier).dismissIf(track.key);
+      ref.invalidate(musicLibraryProvider);
+      if (mounted) _toast('已从音乐库删除');
+    } catch (e) {
+      if (mounted) _toast('删除失败：$e');
+    }
+  }
+
   void _toast(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -357,6 +396,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
                                   );
                                 },
                           onExport: t.isCached ? () => _exportTrack(t) : null,
+                          onRemoveFromLibrary: () => _removeFromLibrary(t),
                           onRemoveCache: t.isCached
                               ? () => _removeCached(t)
                               : null,
@@ -723,6 +763,7 @@ class _TrackTile extends StatelessWidget {
     required this.onToggleFavorite,
     this.onOpenSubtitle,
     this.onExport,
+    this.onRemoveFromLibrary,
     this.onRemoveCache,
   });
 
@@ -734,6 +775,7 @@ class _TrackTile extends StatelessWidget {
   final VoidCallback onToggleFavorite;
   final VoidCallback? onOpenSubtitle;
   final VoidCallback? onExport;
+  final VoidCallback? onRemoveFromLibrary;
   final VoidCallback? onRemoveCache;
 
   String _metaLine() {
@@ -843,6 +885,8 @@ class _TrackTile extends StatelessWidget {
                       onOpenSubtitle?.call();
                     case 'export':
                       onExport?.call();
+                    case 'removeLibrary':
+                      onRemoveFromLibrary?.call();
                     case 'remove':
                       onRemoveCache?.call();
                   }
@@ -909,6 +953,28 @@ class _TrackTile extends StatelessWidget {
                           SizedBox(width: 8),
                           Text(
                             '保存到本地',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: AppColors.ink,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (onRemoveFromLibrary != null)
+                    const PopupMenuItem<String>(
+                      value: 'removeLibrary',
+                      height: 42,
+                      child: Row(
+                        children: <Widget>[
+                          Icon(
+                            Icons.remove_circle_outline_rounded,
+                            size: 17,
+                            color: AppColors.muted,
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            '从音乐库删除',
                             style: TextStyle(
                               fontSize: 12.5,
                               color: AppColors.ink,

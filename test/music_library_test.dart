@@ -376,6 +376,98 @@ void main() {
     expect(prefs.getString('music_meta_v1'), contains('"mediaKind":"nonMusic"'));
   });
 
+  test('从音乐库删除后隐藏自动收集的条目，重新加入可恢复', () async {
+    const SubtitleSource song = SubtitleSource(
+      bvid: 'BVsong',
+      title: '周杰伦《晴天》官方MV',
+      owner: 'UP',
+      cover: '',
+      duration: 269,
+      cid: 11,
+      tracks: <SubtitleTrackOption>[],
+    );
+    final ProviderContainer container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        localLibraryProvider.overrideWith(
+          (Ref ref) async => const LocalLibrary(
+            videos: <SubtitleSource>[song],
+            audios: <CachedAudio>[],
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final ProviderSubscription<AsyncValue<MusicLibraryData>> sub = container
+        .listen<AsyncValue<MusicLibraryData>>(musicLibraryProvider, (_, _) {});
+    addTearDown(sub.close);
+    final MusicLibraryData before = await container.read(
+      musicLibraryProvider.future,
+    );
+    final MusicTrack track = before.tracks.single;
+    final MusicMetaNotifier meta = container.read(musicMetaProvider.notifier);
+
+    meta.removeFromLibrary(track);
+    expect(container.read(musicMetaProvider)[track.key]?.hiddenFromLibrary, isTrue);
+    expect(prefs.getString('music_meta_v1'), contains('"hiddenFromLibrary":true'));
+    container.invalidate(musicLibraryProvider);
+    final MusicLibraryData hidden = await container.read(
+      musicLibraryProvider.future,
+    );
+    expect(hidden.tracks, isEmpty);
+
+    meta.addToLibrary(track);
+    expect(container.read(musicMetaProvider)[track.key]?.hiddenFromLibrary, isFalse);
+    container.invalidate(musicLibraryProvider);
+    final MusicLibraryData restored = await container.read(
+      musicLibraryProvider.future,
+    );
+    expect(restored.tracks.single.key, track.key);
+  });
+
+  testWidgets('音乐库菜单支持从音乐库删除歌曲', (WidgetTester tester) async {
+    const SubtitleSource song = SubtitleSource(
+      bvid: 'BVsong',
+      title: '周杰伦《晴天》官方MV',
+      owner: 'UP',
+      cover: '',
+      duration: 269,
+      cid: 11,
+      tracks: <SubtitleTrackOption>[],
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          localLibraryProvider.overrideWith(
+            (Ref ref) async => const LocalLibrary(
+              videos: <SubtitleSource>[song],
+              audios: <CachedAudio>[],
+            ),
+          ),
+        ],
+        child: const MaterialApp(home: MusicLibraryPage()),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.textContaining('晴天'), findsWidgets);
+
+    await tester.tap(find.byIcon(Icons.more_horiz_rounded).first);
+    await tester.pumpAndSettle();
+    expect(find.text('从音乐库删除'), findsOneWidget);
+
+    await tester.tap(find.text('从音乐库删除'));
+    await tester.pumpAndSettle();
+    expect(find.text('从音乐库删除？'), findsOneWidget);
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('晴天'), findsNothing);
+    expect(prefs.getString('music_meta_v1'), contains('"hiddenFromLibrary":true'));
+    expect(find.text('已从音乐库删除'), findsOneWidget);
+  });
+
   test('自动音乐库过滤明显非音乐，手动加入的仍保留', () async {
     const SubtitleSource tutorial = SubtitleSource(
       bvid: 'BVtutorial',
