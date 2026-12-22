@@ -1,0 +1,1419 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/auth/auth_state.dart';
+import '../../../core/network/relay_client.dart';
+import '../../../core/platform/download_saver.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/utils/formatters.dart';
+import '../../auth/presentation/qr_login_dialog.dart';
+import '../../benchmark/domain/subtitle_analysis.dart';
+import '../../benchmark/presentation/widgets/bench_widgets.dart';
+import '../application/local_asr_task_manager.dart';
+import '../data/audio_download_repository.dart';
+import '../data/subtitle_extract_repository.dart';
+import '../domain/local_asr_cues.dart' show systemAsrTrackLan;
+import '../domain/subtitle_document.dart';
+import '../domain/subtitle_style_copy.dart';
+import '../domain/subtitle_word_cloud.dart';
+import 'widgets/local_asr_sheet.dart';
+import 'widgets/word_cloud_view.dart';
+import '../../../core/widgets/cached_image.dart';
+
+class SubtitleViewerPage extends ConsumerStatefulWidget {
+  const SubtitleViewerPage({
+    super.key,
+    required this.bvid,
+    this.initialTitle = '',
+  });
+
+  final String bvid;
+  final String initialTitle;
+
+  @override
+  ConsumerState<SubtitleViewerPage> createState() => _SubtitleViewerPageState();
+}
+
+class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
+  SubtitleSource? _source;
+  SubtitleDocument? _doc;
+  String _selectedLan = '';
+  bool _loading = false;
+  bool _loadingDoc = false;
+  String _error = '';
+  String _docError = '';
+  bool _timeline = true;
+  bool _showStyle = false;
+  bool _showWordCloud = false;
+  bool _saving = false;
+  bool _audioDownloading = false;
+  double? _audioProgress;
+  late final LocalAsrTaskManager _asrTasks;
+  int _seenAsrOutcomeId = 0;
+  bool _localAsrSheetOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _asrTasks = ref.read(localAsrTaskManagerProvider);
+    _seenAsrOutcomeId = _asrTasks.lastOutcome?.id ?? 0;
+    _asrTasks.addListener(_onAsrTaskChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _asrTasks.removeListener(_onAsrTaskChanged);
+    super.dispose();
+  }
+
+  void _onAsrTaskChanged() {
+    final LocalAsrOutcome? outcome = _asrTasks.lastOutcome;
+    if (outcome == null || outcome.id <= _seenAsrOutcomeId) return;
+    _seenAsrOutcomeId = outcome.id;
+    if (!mounted || outcome.bvid != widget.bvid) return;
+    final SubtitleDocument? doc = outcome.doc;
+    if (doc != null) {
+      _applyLocalDocument(doc);
+      final String name = outcome.engine == LocalAsrEngine.system
+          ? '系统识别'
+          : '本地转写';
+      _toast('$name完成，共 ${doc.cues.length} 条字幕');
+      return;
+    }
+    if (!_localAsrSheetOpen && (outcome.error ?? '').isNotEmpty) {
+      _toast(outcome.error!);
+    }
+  }
+
+  void _applyLocalDocument(SubtitleDocument localDoc) {
+    final SubtitleSource? source = _source;
+    if (source == null) return;
+    final List<SubtitleTrackOption> tracks = List<SubtitleTrackOption>.of(
+      source.tracks,
+    );
+    if (!tracks.any((SubtitleTrackOption t) => t.lan == localDoc.track.lan)) {
+      tracks.add(localDoc.track);
+    }
+    final SubtitleSource updated = SubtitleSource(
+      bvid: source.bvid,
+      title: source.title,
+      owner: source.owner,
+      cover: source.cover,
+      play: source.play,
+      duration: source.duration,
+      cid: source.cid,
+      tracks: tracks,
+    );
+    setState(() {
+      _source = updated;
+      _selectedLan = localDoc.track.lan;
+      _doc = localDoc;
+      _docError = '';
+      _showStyle = false;
+      _showWordCloud = false;
+      _timeline = true;
+    });
+  }
+
+  Future<void> _login() async {
+    final bool ok = await showQrLoginDialog(context);
+    if (ok && mounted) await _load();
+  }
+
+  Future<void> _load({bool force = false}) async {
+    if (_loading) return;
+    final AuthState auth = ref.read(authProvider);
+    if (!auth.isLoggedIn) {
+      if (!mounted) return;
+      setState(() {
+        _source = null;
+        _doc = null;
+        _error = '';
+        _loading = false;
+        _loadingDoc = false;
+      });
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = '';
+      _docError = '';
+    });
+    final SubtitleExtractRepository repo = ref.read(
+      subtitleExtractRepositoryProvider,
+    );
+    SubtitleSource? source;
+    try {
+      source = await repo.fetchSource(widget.bvid);
+    } catch (e) {
+      source = repo.loadCachedSource(widget.bvid);
+      if (source == null) {
+        if (!mounted) return;
+        setState(() {
+          _loading = false;
+          _error = e is RelayException ? e.message : '$e';
+        });
+        return;
+      }
+    }
+    if (!mounted) return;
+    final SubtitleTrackOption? preferred = source.preferredTrack;
+    if (preferred == null) {
+      setState(() {
+        _source = source;
+        _selectedLan = '';
+        _doc = null;
+        _loading = false;
+        _loadingDoc = false;
+      });
+      return;
+    }
+    final SubtitleDocument? cached = force
+        ? null
+        : repo.loadCachedDocument(widget.bvid, preferred.lan);
+    setState(() {
+      _source = source;
+      _selectedLan = preferred.lan;
+      _doc = cached;
+      _loading = false;
+      _loadingDoc = false;
+    });
+    if (cached == null) {
+      await _loadDocument(preferred, source, force);
+    }
+  }
+
+  Future<void> _loadDocument(
+    SubtitleTrackOption track, [
+    SubtitleSource? source,
+    bool force = false,
+  ]) async {
+    final SubtitleSource? src = source ?? _source;
+    if (src == null) return;
+    setState(() {
+      _loadingDoc = true;
+      _docError = '';
+    });
+    if (track.lan.startsWith('local-') && track.subtitleUrl.isEmpty) {
+      setState(() {
+        _loadingDoc = false;
+        _docError = '本地字幕缓存已失效，请重新使用「本地转字幕」';
+      });
+      return;
+    }
+    try {
+      final SubtitleDocument doc = await ref
+          .read(subtitleExtractRepositoryProvider)
+          .fetchDocument(src, track, force: force);
+      if (!mounted || _selectedLan != track.lan) return;
+      setState(() {
+        _doc = doc;
+        _loadingDoc = false;
+      });
+    } catch (e) {
+      if (!mounted || _selectedLan != track.lan) return;
+      setState(() {
+        _loadingDoc = false;
+        _docError = e is RelayException ? e.message : '$e';
+      });
+    }
+  }
+
+  Future<void> _selectTrack(SubtitleTrackOption track) async {
+    if (_selectedLan == track.lan && (_doc != null || _loadingDoc)) return;
+    final SubtitleDocument? cached = ref
+        .read(subtitleExtractRepositoryProvider)
+        .loadCachedDocument(widget.bvid, track.lan);
+    setState(() {
+      _selectedLan = track.lan;
+      _doc = cached;
+      _docError = '';
+    });
+    if (cached == null) {
+      await _loadDocument(track);
+    }
+  }
+
+  Future<void> _pickTrack() async {
+    final SubtitleSource? source = _source;
+    if (source == null || source.tracks.length <= 1) return;
+    final SubtitleTrackOption? picked =
+        await showModalBottomSheet<SubtitleTrackOption>(
+          context: context,
+          backgroundColor: Colors.white,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+          ),
+          builder: (BuildContext sheetContext) {
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Center(
+                      child: Container(
+                        width: 34,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 14),
+                        decoration: BoxDecoration(
+                          color: AppColors.borderSoft,
+                          borderRadius: BorderRadius.circular(100),
+                        ),
+                      ),
+                    ),
+                    const Text(
+                      '选择字幕语言',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    for (final SubtitleTrackOption t in source.tracks)
+                      InkWell(
+                        onTap: () => Navigator.of(sheetContext).pop(t),
+                        borderRadius: BorderRadius.circular(12),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 11,
+                            horizontal: 4,
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Text(
+                                      t.displayName,
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.ink,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      t.lan == systemAsrTrackLan
+                                          ? '手机自带 ASR（实验）· 与 SenseVoice 对比'
+                                          : t.lan.startsWith('local-')
+                                          ? '本机 SenseVoice 离线识别'
+                                          : (t.isAi
+                                                ? 'AI 自动生成字幕'
+                                                : 'UP 主 / CC 提供的字幕 · ${t.lan}'),
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        color: AppColors.tertiary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (_selectedLan == t.lan)
+                                const Icon(
+                                  Icons.check_rounded,
+                                  size: 19,
+                                  color: AppColors.pinkDark,
+                                )
+                              else
+                                const Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 19,
+                                  color: AppColors.border,
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+    if (picked != null) await _selectTrack(picked);
+  }
+
+  Future<void> _copyAll() async {
+    final SubtitleDocument? doc = _doc;
+    if (doc == null) return;
+    await Clipboard.setData(ClipboardData(text: doc.plainText));
+    if (mounted) {
+      _toast(
+        doc.isIncomplete
+            ? '字幕可能不全，已复制当前 ${doc.cues.length} 条'
+            : '已复制字幕全文（${doc.cues.length} 条）',
+      );
+    }
+  }
+
+  Future<void> _download({required bool asSrt}) async {
+    final SubtitleDocument? doc = _doc;
+    if (doc == null || _saving) return;
+    setState(() => _saving = true);
+    try {
+      final String base = safeFilePart(
+        doc.title.isEmpty ? widget.bvid : doc.title,
+      );
+      final String trackName = safeFilePart(doc.track.shortName);
+      final String fileName = '${base}_$trackName.${asSrt ? 'srt' : 'txt'}';
+      final String path = await DownloadSaver.saveText(
+        fileName: fileName,
+        content: asSrt ? doc.srt : doc.plainText,
+        mimeType: asSrt ? 'application/x-subrip' : 'text/plain',
+      );
+      if (mounted) _toast('已保存到 $path');
+    } catch (e) {
+      if (mounted) {
+        final String message = e is MissingPluginException
+            ? '当前设备不支持保存到下载目录'
+            : '$e';
+        _toast('保存失败：$message');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _downloadAudio(String title) async {
+    final SubtitleSource? source = _source;
+    if (source == null || _audioDownloading) return;
+    setState(() {
+      _audioDownloading = true;
+      _audioProgress = null;
+    });
+    try {
+      final String path = await ref
+          .read(audioDownloadRepositoryProvider)
+          .downloadAudio(
+            bvid: widget.bvid,
+            cid: source.cid,
+            title: title,
+            onProgress: (int received, int total) {
+              if (!mounted) return;
+              final double? next = total > 0
+                  ? (received / total).clamp(0.0, 1.0).toDouble()
+                  : null;
+              if (next != _audioProgress) {
+                setState(() => _audioProgress = next);
+              }
+            },
+          );
+      if (mounted) _toast('音频已保存到 $path');
+    } catch (e) {
+      if (mounted) {
+        _toast(e is RelayException ? e.message : '音频下载失败：$e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _audioDownloading = false;
+          _audioProgress = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _openLocalAsr() async {
+    final SubtitleSource? source = _source;
+    if (source == null) return;
+    _localAsrSheetOpen = true;
+    try {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        isDismissible: true,
+        enableDrag: true,
+        backgroundColor: Colors.white,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        builder: (BuildContext sheetContext) => LocalAsrSheet(source: source),
+      );
+    } finally {
+      _localAsrSheetOpen = false;
+    }
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final AuthState auth = ref.watch(authProvider);
+    ref.listen<AuthState>(authProvider, (AuthState? previous, AuthState next) {
+      if ((previous?.cookieHeader ?? '') != next.cookieHeader) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+      }
+    });
+
+    return Scaffold(
+      appBar: AppBar(
+        leading: const BackButton(),
+        title: const Text('字幕提取'),
+        actions: <Widget>[
+          if (auth.isLoggedIn)
+            IconButton(
+              tooltip: '刷新',
+              onPressed: _loading ? null : () => _load(force: true),
+              icon: const Icon(
+                Icons.refresh_rounded,
+                size: 22,
+                color: AppColors.muted,
+              ),
+            ),
+          const SizedBox(width: 4),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: !auth.isLoggedIn ? _buildLoggedOut() : _buildBody(),
+      ),
+    );
+  }
+
+  Widget _buildLoggedOut() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 40),
+      children: <Widget>[
+        NoticePanel(
+          icon: Icons.lock_outline_rounded,
+          text: 'B 站字幕列表与字幕内容仅在登录后可见。扫码登录后可以直接在 App 内提取、查看并保存字幕，不用再打开浏览器。',
+          actionLabel: '扫码登录',
+          onAction: _login,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBody() {
+    if (_loading && _source == null) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 80),
+        child: Center(child: CircularProgressIndicator(strokeWidth: 2.5)),
+      );
+    }
+    if (_error.isNotEmpty && _source == null) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 40),
+        children: <Widget>[
+          NoticePanel(
+            icon: Icons.error_outline_rounded,
+            text: _error,
+            actionLabel: '重试',
+            onAction: _load,
+            isError: true,
+          ),
+        ],
+      );
+    }
+    final SubtitleSource? source = _source;
+    if (source == null) return const SizedBox.shrink();
+
+    final String title = source.title.isNotEmpty
+        ? source.title
+        : (widget.initialTitle.isNotEmpty ? widget.initialTitle : widget.bvid);
+    final SubtitleTrackOption? selectedTrack = _trackFor(source, _selectedLan);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: InfoPanel(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    _VideoCover(url: source.cover),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.ink,
+                              height: 1.35,
+                            ),
+                          ),
+                          if (source.owner.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 3),
+                            Text(
+                              source.owner,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                color: AppColors.muted,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 3),
+                          Row(
+                            children: <Widget>[
+                              const Icon(
+                                Icons.play_arrow_rounded,
+                                size: 14,
+                                color: AppColors.tertiary,
+                              ),
+                              Flexible(
+                                child: Text(
+                                  '${source.play > 0 ? fmtCount(source.play) : '—'} 播放'
+                                  '${source.duration > 0 ? ' · ${fmtSec(source.duration)}' : ''}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.tertiary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (source.tracks.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: source.tracks.length > 1 ? _pickTrack : null,
+                          behavior: HitTestBehavior.opaque,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              const Icon(
+                                Icons.subtitles_rounded,
+                                size: 15,
+                                color: AppColors.muted,
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  selectedTrack?.displayName ?? '字幕',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.muted,
+                                  ),
+                                ),
+                              ),
+                              if (source.tracks.length > 1) ...<Widget>[
+                                const SizedBox(width: 2),
+                                const Icon(
+                                  Icons.expand_more_rounded,
+                                  size: 16,
+                                  color: AppColors.tertiary,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (_doc != null)
+                        Text(
+                          _doc!.isIncomplete
+                              ? '${_doc!.cues.length} 条 · 仅到 ${fmtSec(_doc!.coveredUntil)}'
+                              : '${_doc!.cues.length} 条 · ${fmtSec(_doc!.coveredUntil)}',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: _doc!.isIncomplete
+                                ? FontWeight.w700
+                                : FontWeight.normal,
+                            color: _doc!.isIncomplete
+                                ? const Color(0xFFB45309)
+                                : AppColors.tertiary,
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 9),
+                Container(height: 1, color: AppColors.borderSoft),
+                const SizedBox(height: 8),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _audioDownloading ? null : () => _downloadAudio(title),
+                  child: Row(
+                    children: <Widget>[
+                      const Icon(
+                        Icons.graphic_eq_rounded,
+                        size: 15,
+                        color: AppColors.muted,
+                      ),
+                      const SizedBox(width: 5),
+                      const Text(
+                        '下载音频',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.muted,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Expanded(
+                        child: Text(
+                          'm4a · 用于本地重新提取字幕',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: AppColors.tertiary,
+                          ),
+                        ),
+                      ),
+                      if (_audioDownloading)
+                        Text(
+                          _audioProgress == null
+                              ? '下载中…'
+                              : '下载中 ${(_audioProgress! * 100).round()}%',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.muted,
+                          ),
+                        )
+                      else
+                        const Icon(
+                          Icons.chevron_right_rounded,
+                          size: 16,
+                          color: AppColors.tertiary,
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _openLocalAsr,
+                  child: Row(
+                    children: <Widget>[
+                      const Icon(
+                        Icons.record_voice_over_outlined,
+                        size: 15,
+                        color: AppColors.muted,
+                      ),
+                      const SizedBox(width: 5),
+                      const Text(
+                        '本地转字幕',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.muted,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Expanded(
+                        child: Text(
+                          'SenseVoice / 系统识别 · 不改动 B 站字幕',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: AppColors.tertiary,
+                          ),
+                        ),
+                      ),
+                      AnimatedBuilder(
+                        animation: _asrTasks,
+                        builder: (BuildContext context, Widget? _) {
+                          final LocalAsrTaskSnapshot? task = _asrTasks.active;
+                          final bool mine =
+                              task != null && task.bvid == widget.bvid;
+                          if (mine) {
+                            final double? f = task.progress.fraction;
+                            final int pct = f == null
+                                ? -1
+                                : (f * 100).round().clamp(0, 100);
+                            return Text(
+                              pct >= 0
+                                  ? '${task.engine.shortLabel} $pct%'
+                                  : '${task.engine.shortLabel}中…',
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.muted,
+                              ),
+                            );
+                          }
+                          return const Icon(
+                            Icons.chevron_right_rounded,
+                            size: 16,
+                            color: AppColors.tertiary,
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_doc != null && _doc!.isIncomplete)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: _IncompleteSubtitleNotice(
+              doc: _doc!,
+              hasMultipleTracks: source.tracks.length > 1,
+            ),
+          ),
+        if (source.tracks.isEmpty)
+          Expanded(child: _buildNoSubtitle())
+        else ...<Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: _ToolButton(
+                    icon: Icons.copy_rounded,
+                    label: '复制全文',
+                    onTap: _doc == null ? null : _copyAll,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _ToolButton(
+                    icon: Icons.download_rounded,
+                    label: _saving ? '保存中…' : '下载 SRT',
+                    onTap: _doc == null || _saving
+                        ? null
+                        : () => _download(asSrt: true),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _ToolButton(
+                    icon: Icons.description_outlined,
+                    label: '下载 TXT',
+                    onTap: _doc == null || _saving
+                        ? null
+                        : () => _download(asSrt: false),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Row(
+              children: <Widget>[
+                _ModeTab(
+                  label: '时间轴',
+                  selected: !_showStyle && !_showWordCloud && _timeline,
+                  onTap: () => setState(() {
+                    _showStyle = false;
+                    _showWordCloud = false;
+                    _timeline = true;
+                  }),
+                ),
+                const SizedBox(width: 4),
+                _ModeTab(
+                  label: '纯文本',
+                  selected: !_showStyle && !_showWordCloud && !_timeline,
+                  onTap: () => setState(() {
+                    _showStyle = false;
+                    _showWordCloud = false;
+                    _timeline = false;
+                  }),
+                ),
+                const SizedBox(width: 4),
+                _ModeTab(
+                  label: '风格分析',
+                  selected: _showStyle,
+                  onTap: () => setState(() {
+                    _showStyle = true;
+                    _showWordCloud = false;
+                  }),
+                ),
+                const SizedBox(width: 4),
+                _ModeTab(
+                  label: '词云分析',
+                  selected: _showWordCloud,
+                  onTap: () => setState(() {
+                    _showStyle = false;
+                    _showWordCloud = true;
+                  }),
+                ),
+              ],
+            ),
+          ),
+          Expanded(child: _buildDocumentArea(selectedTrack)),
+        ],
+      ],
+    );
+  }
+
+  SubtitleTrackOption? _trackFor(SubtitleSource source, String lan) {
+    for (final SubtitleTrackOption t in source.tracks) {
+      if (t.lan == lan) return t;
+    }
+    return null;
+  }
+
+  Widget _buildNoSubtitle() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 40),
+      children: const <Widget>[
+        NoticePanel(
+          icon: Icons.subtitles_off_outlined,
+          text: '该视频没有可用字幕。\nB 站只提供 UP 主开启的 CC 字幕或已生成的 AI 字幕，这个视频两者都没有。\n可以点上方「本地转字幕」，下载音频后在本机离线识别。',
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStyleAnalysis(SubtitleDocument doc) {
+    final SubtitleMetrics metrics = SubtitleMetrics.analyzeCues(doc.cues);
+    final VideoSubtitleRow row = VideoSubtitleRow(
+      bvid: doc.bvid,
+      title: doc.title,
+      pic: doc.cover,
+      play: _source?.play ?? 0,
+      ok: true,
+      hasSub: true,
+      lan: doc.track.lan,
+    )..applyMetrics(metrics);
+    final SubtitleAgg agg = SubtitleAgg.aggregate(<VideoSubtitleRow>[row]);
+    if (agg.totalCues == 0) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 30),
+        children: const <Widget>[
+          NoticePanel(
+            icon: Icons.subtitles_off_outlined,
+            text: '当前字幕轨没有可分析的有效文本。',
+          ),
+        ],
+      );
+    }
+    final String p90 = formatSubtitleP90(agg.p90Chars);
+    return ListView(
+      key: const ValueKey<String>('subtitle-style'),
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 40),
+      children: <Widget>[
+        if (doc.isIncomplete) ...<Widget>[
+          _IncompleteSubtitleNotice(
+            doc: doc,
+            hasMultipleTracks: (_source?.tracks.length ?? 0) > 1,
+          ),
+          const SizedBox(height: 8),
+        ],
+        InfoPanel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  const Text(
+                    '核心指标',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.ink,
+                    ),
+                  ),
+                  const Spacer(),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _copyStyleMetrics(doc, agg),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 3),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            Icons.copy_rounded,
+                            size: 13,
+                            color: AppColors.tertiary,
+                          ),
+                          SizedBox(width: 4),
+                          Text(
+                            '复制',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.tertiary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              KpiGrid(
+                tiles: <KpiTile>[
+                  KpiTile(
+                    label: '字幕条数',
+                    value: '${agg.totalCues}',
+                    unit: '条',
+                    sub: '有效字幕时长 ${fmtSec(agg.totalDur)}',
+                  ),
+                  KpiTile(
+                    label: '平均每条字数',
+                    value: agg.avgChars.toStringAsFixed(1),
+                    unit: '字',
+                    sub: '中位数 ${agg.medianChars} 字',
+                  ),
+                  KpiTile(
+                    label: '字数 P90',
+                    value: p90,
+                    unit: '字',
+                    sub: '90% 字幕不超过此长度',
+                  ),
+                  KpiTile(
+                    label: '语速',
+                    value: agg.cps.toStringAsFixed(1),
+                    unit: '字/秒',
+                    sub: '约 ${(agg.cps * 60).round()} 字/分钟',
+                  ),
+                  KpiTile(
+                    label: '字幕密度',
+                    value: agg.cuesPerMin.toStringAsFixed(1),
+                    unit: '条/分钟',
+                    sub: '每条平均 ${agg.avgCueDur.toStringAsFixed(2)} 秒',
+                  ),
+                  KpiTile(
+                    label: '条间停顿',
+                    value: agg.avgGap.toStringAsFixed(2),
+                    unit: '秒',
+                    sub: '相邻两条平均间隔',
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _copyStyleMetrics(SubtitleDocument doc, SubtitleAgg agg) async {
+    await Clipboard.setData(
+      ClipboardData(
+        text: buildSubtitleStyleCopyText(
+          agg: agg,
+          trackName: doc.track.displayName,
+        ),
+      ),
+    );
+    if (mounted) _toast('已复制字幕风格要求');
+  }
+
+  Widget _buildWordCloud(SubtitleDocument doc) {
+    final List<SubtitleWordFreq> words = extractSubtitleWordFrequencies(
+      doc.cues,
+      limit: 32,
+    );
+    if (words.isEmpty) {
+      return ListView(
+        key: const ValueKey<String>('subtitle-word-cloud-empty'),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 30),
+        children: const <Widget>[
+          NoticePanel(
+            icon: Icons.text_fields_rounded,
+            text: '当前字幕有效文本太少，暂时无法生成词云。',
+          ),
+        ],
+      );
+    }
+    final int maxCount = words.first.count;
+    final List<SubtitleWordFreq> top = words.take(10).toList();
+    return ListView(
+      key: const ValueKey<String>('subtitle-word-cloud'),
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 40),
+      children: <Widget>[
+        if (doc.isIncomplete) ...<Widget>[
+          _IncompleteSubtitleNotice(
+            doc: doc,
+            hasMultipleTracks: (_source?.tracks.length ?? 0) > 1,
+          ),
+          const SizedBox(height: 8),
+        ],
+        InfoPanel(
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Text(
+                '字幕词云',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.ink,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '基于当前字幕轨「${doc.track.displayName}」的全部文案提取 · 字号越大出现次数越多',
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  color: AppColors.tertiary,
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 6),
+              WordCloudCanvas(words: words, height: 230),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        InfoPanel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                '高频词 Top ${top.length}',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.ink,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '共 ${fmtExact(doc.cues.length)} 条字幕 · 取前 ${words.length} 个高频词',
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  color: AppColors.tertiary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              for (final SubtitleWordFreq w in top)
+                DistBarRow(
+                  label: _cloudLabel(w.word),
+                  fraction: maxCount > 0 ? w.count / maxCount : 0,
+                  value: '${fmtExact(w.count)} 次',
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        const Text(
+          '* 词频基于当前字幕轨的全部字幕文本，已过滤常见虚词与口头禅；切换字幕语言后会自动重新计算。',
+          style: TextStyle(
+            fontSize: 10,
+            color: AppColors.tertiary,
+            height: 1.5,
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _cloudLabel(String word) =>
+      word.length > 6 ? '${word.substring(0, 6)}…' : word;
+
+  Widget _buildDocumentArea(SubtitleTrackOption? track) {
+    if (_loadingDoc) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2.2),
+            ),
+            SizedBox(height: 10),
+            Text(
+              '正在下载字幕…',
+              style: TextStyle(fontSize: 12, color: AppColors.muted),
+            ),
+          ],
+        ),
+      );
+    }
+    if (_docError.isNotEmpty) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 30),
+        children: <Widget>[
+          NoticePanel(
+            icon: Icons.error_outline_rounded,
+            text: '字幕下载失败：$_docError',
+            actionLabel: '重试',
+            onAction: track == null ? null : () => _loadDocument(track),
+            isError: true,
+          ),
+        ],
+      );
+    }
+    final SubtitleDocument? doc = _doc;
+    if (doc == null) return const SizedBox.shrink();
+    if (_showStyle) return _buildStyleAnalysis(doc);
+    if (_showWordCloud) return _buildWordCloud(doc);
+    if (!_timeline) {
+      return SingleChildScrollView(
+        key: const ValueKey<String>('subtitle-plain'),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
+        child: SelectableText(
+          doc.plainText,
+          style: const TextStyle(
+            fontSize: 13,
+            height: 1.75,
+            color: AppColors.ink,
+          ),
+        ),
+      );
+    }
+    return ListView.separated(
+      key: const ValueKey<String>('subtitle-timeline'),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 40),
+      itemCount: doc.cues.length,
+      separatorBuilder: (BuildContext context, int index) =>
+          const Divider(height: 1, color: AppColors.borderSoft),
+      itemBuilder: (BuildContext context, int index) {
+        final SubtitleCue cue = doc.cues[index];
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              SizedBox(
+                width: 46,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    fmtSec(cue.from),
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.tertiary,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  cue.content.trim(),
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    height: 1.55,
+                    color: AppColors.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ToolButton extends StatelessWidget {
+  const _ToolButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool enabled = onTap != null;
+    return Opacity(
+      opacity: enabled ? 1 : 0.42,
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: 34,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Icon(icon, size: 15, color: AppColors.muted),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.muted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ModeTab extends StatelessWidget {
+  const _ModeTab({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+            color: selected ? AppColors.pinkDark : AppColors.tertiary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VideoCover extends StatelessWidget {
+  const _VideoCover({required this.url});
+
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: SizedBox(
+        width: 116,
+        child: AspectRatio(
+          aspectRatio: 16 / 9,
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              const ColoredBox(color: Color(0xFFE7ECF0)),
+              if (url.isNotEmpty)
+                CachedImage(
+                  url,
+                  fit: BoxFit.cover,
+                  cacheWidth: 348,
+                  errorBuilder:
+                      (BuildContext context, Object error, StackTrace? stack) =>
+                          const Icon(
+                            Icons.ondemand_video_rounded,
+                            size: 24,
+                            color: AppColors.tertiary,
+                          ),
+                )
+              else
+                const Icon(
+                  Icons.ondemand_video_rounded,
+                  size: 24,
+                  color: AppColors.tertiary,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _IncompleteSubtitleNotice extends StatelessWidget {
+  const _IncompleteSubtitleNotice({
+    required this.doc,
+    required this.hasMultipleTracks,
+  });
+
+  final SubtitleDocument doc;
+  final bool hasMultipleTracks;
+
+  @override
+  Widget build(BuildContext context) {
+    final int pct = (doc.coverageRatio * 100).round();
+    final String hint = hasMultipleTracks
+        ? '可能是 B 站该字幕轨只生成了前段或串台，建议切换字幕轨、点刷新重试，或用上方「本地转字幕」从音频重新识别。'
+        : '可能是 B 站只生成了前段字幕或字幕串台，建议点刷新重试，或用上方「本地转字幕」从音频重新识别。';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF8E8),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          const Padding(
+            padding: EdgeInsets.only(top: 1),
+            child: Icon(
+              Icons.warning_amber_rounded,
+              size: 16,
+              color: Color(0xFFB45309),
+            ),
+          ),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Text(
+                  '字幕可能不全',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFFB45309),
+                    height: 1.3,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '仅覆盖至 ${fmtSec(doc.coveredUntil)}，视频总长 ${fmtSec(doc.duration)}（约 $pct%）。$hint',
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    color: Color(0xFF8A5A17),
+                    height: 1.45,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
