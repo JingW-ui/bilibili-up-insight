@@ -138,62 +138,51 @@ class MonthStatsSection extends StatelessWidget {
         ] else ...<Widget>[
           const SizedBox(height: 14),
           InfoPanel(
+            padding: const EdgeInsets.fromLTRB(16, 13, 16, 9),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                _BlockTitle(title: '时长分布', hint: '$wl投稿的时长分档'),
-                const SizedBox(height: 6),
-                for (final DurationBucket b in stats.buckets)
-                  DistBarRow(
-                    label: b.label,
-                    fraction: maxBucket > 0 ? b.count / maxBucket : 0,
-                    value: b.count > 0
-                        ? '${b.count} 条 · ${b.pct.round()}%'
-                        : '0 条',
-                  ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 9),
-                  child: Divider(height: 1, color: AppColors.borderSoft),
-                ),
-                const _BlockTitle(title: '各时长档播放中位', hint: '哪种长度更吃香'),
-                const SizedBox(height: 5),
-                for (final DurationBucket b in stats.buckets)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      children: <Widget>[
-                        SizedBox(
-                          width: 76,
-                          child: Text(
-                            b.label,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: AppColors.muted,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
+                _BlockTitle(title: '时长分布', hint: '$wl投稿时长分档与播放中位'),
+                const SizedBox(height: 7),
+                const Row(
+                  children: <Widget>[
+                    SizedBox(
+                      width: 74,
+                      child: Text(
+                        '时长',
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          color: AppColors.tertiary,
                         ),
-                        Expanded(
-                          child: Text(
-                            '${b.count} 条',
-                            style: const TextStyle(
-                              fontSize: 10.5,
-                              color: AppColors.tertiary,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          b.count > 0
-                              ? '中位 ${fmtCount(b.medPlay)}${b.count < 3 ? '（样本少）' : ''}'
-                              : '—',
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            color: AppColors.muted,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
+                    Expanded(
+                      child: Text(
+                        '投稿占比',
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          color: AppColors.tertiary,
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 88,
+                      child: Text(
+                        '播放中位',
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          color: AppColors.tertiary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                for (final DurationBucket b in stats.buckets)
+                  _DurationBucketRow(
+                    bucket: b,
+                    fraction: maxBucket > 0 ? b.count / maxBucket : 0,
                   ),
               ],
             ),
@@ -204,11 +193,12 @@ class MonthStatsSection extends StatelessWidget {
           ],
           const SizedBox(height: 12),
           InfoPanel(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 11),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                const _BlockTitle(title: '发布时间热力', hint: '周几 × 4 小时时段 · 看条数'),
-                const SizedBox(height: 8),
+                const _BlockTitle(title: '发布时间热力', hint: '周几 × 4 小时时段'),
+                const SizedBox(height: 7),
                 Row(
                   children: <Widget>[
                     const SizedBox(width: 28),
@@ -226,10 +216,10 @@ class MonthStatsSection extends StatelessWidget {
                       ),
                   ],
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 for (int wi = 0; wi < 7; wi++)
                   Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    padding: const EdgeInsets.symmetric(vertical: 1.5),
                     child: Row(
                       children: <Widget>[
                         SizedBox(
@@ -253,7 +243,7 @@ class MonthStatsSection extends StatelessWidget {
                   ),
                 if (stats.topWeekday.isNotEmpty ||
                     stats.topSlot.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   Text(
                     <String>[
                       if (stats.topWeekday.isNotEmpty)
@@ -264,7 +254,7 @@ class MonthStatsSection extends StatelessWidget {
                     style: const TextStyle(
                       fontSize: 11,
                       color: AppColors.muted,
-                      height: 1.45,
+                      height: 1.4,
                     ),
                   ),
                 ],
@@ -368,12 +358,16 @@ class MonthStatsSection extends StatelessWidget {
 
   Widget _buildCalendarPanel(String wl, int maxCal) {
     final bool compact = stats.calendar.length > 30;
+    final int activeDays = stats.calendar
+        .where((CalendarDay d) => d.count > 0)
+        .length;
     return InfoPanel(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 11),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          _BlockTitle(title: '$wl投稿日历', hint: '颜色越深当天投稿越多 · 长按看标题'),
-          const SizedBox(height: 9),
+          _BlockTitle(title: '$wl投稿日历', hint: '$activeDays 天有投稿 · 颜色越深越多'),
+          const SizedBox(height: 8),
           if (!compact)
             Row(
               children: stats.calendar.map((CalendarDay d) {
@@ -483,6 +477,110 @@ class MonthStatsSection extends StatelessWidget {
   }
 }
 
+class _DurationBucketRow extends StatelessWidget {
+  const _DurationBucketRow({required this.bucket, required this.fraction});
+
+  final DurationBucket bucket;
+  final double fraction;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4.5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: <Widget>[
+          SizedBox(
+            width: 74,
+            child: Text(
+              bucket.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 10.5,
+                color: AppColors.muted,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(100),
+                  child: Container(
+                    height: 6,
+                    color: const Color(0xFFE9EDF1),
+                    alignment: Alignment.centerLeft,
+                    child: FractionallySizedBox(
+                      widthFactor: fraction.clamp(0.0, 1.0),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: AppColors.pink,
+                          borderRadius: BorderRadius.circular(100),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  bucket.count > 0
+                      ? '${bucket.count} 条 · ${bucket.pct.round()}%'
+                      : '0 条',
+                  maxLines: 1,
+                  style: const TextStyle(
+                    fontSize: 9.5,
+                    color: AppColors.tertiary,
+                    height: 1.1,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 88,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    bucket.count > 0 ? '中位 ${fmtCount(bucket.medPlay)}' : '—',
+                    maxLines: 1,
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      color: AppColors.muted,
+                      fontWeight: FontWeight.w600,
+                      height: 1.1,
+                    ),
+                  ),
+                ),
+                if (bucket.count > 0 && bucket.count < 3) ...<Widget>[
+                  const SizedBox(height: 2),
+                  const Text(
+                    '样本少',
+                    style: TextStyle(
+                      fontSize: 9,
+                      color: AppColors.tertiary,
+                      height: 1.1,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _BlockTitle extends StatelessWidget {
   const _BlockTitle({required this.title, required this.hint});
   final String title;
@@ -524,20 +622,20 @@ class _HeatCell extends StatelessWidget {
       child: Tooltip(
         message: '$count 条',
         child: Container(
-          height: 21,
+          height: 18,
           margin: const EdgeInsets.symmetric(horizontal: 2),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: count > 0
                 ? AppColors.pink.withValues(alpha: alpha)
                 : const Color(0xFFEDF1F4),
-            borderRadius: BorderRadius.circular(5),
+            borderRadius: BorderRadius.circular(4),
           ),
           child: count > 0
               ? Text(
                   '$count',
                   style: TextStyle(
-                    fontSize: 9,
+                    fontSize: 8.5,
                     fontWeight: FontWeight.w800,
                     color: ratio > 0.58 ? Colors.white : AppColors.ink,
                   ),
@@ -729,7 +827,6 @@ class _RankCover extends StatelessWidget {
     );
   }
 }
-
 
 class _CalendarHeatGrid extends StatelessWidget {
   const _CalendarHeatGrid({required this.days, required this.maxCount});
