@@ -136,14 +136,29 @@ class MusicMetaNotifier extends Notifier<Map<String, MusicMeta>> {
     if (raw == null || raw.isEmpty) return <String, MusicMeta>{};
     try {
       final dynamic decoded = jsonDecode(raw);
-      if (decoded is! Map) return <String, MusicMeta>{};
+      final List<MapEntry<dynamic, dynamic>> entries =
+          <MapEntry<dynamic, dynamic>>[];
+      if (decoded is Map) {
+        decoded.forEach((dynamic k, dynamic v) {
+          entries.add(MapEntry<dynamic, dynamic>(k, v));
+        });
+      } else if (decoded is List) {
+        for (final dynamic item in decoded) {
+          if (item is Map) {
+            entries.add(MapEntry<dynamic, dynamic>(item['key'] ?? '', item));
+          }
+        }
+      } else {
+        return <String, MusicMeta>{};
+      }
       final Map<String, MusicMeta> result = <String, MusicMeta>{};
-      decoded.forEach((dynamic k, dynamic v) {
+      for (final MapEntry<dynamic, dynamic> entry in entries) {
+        final dynamic v = entry.value;
         if (v is Map) {
           final MusicMeta meta = MusicMeta.fromJson(
             Map<String, dynamic>.from(v),
           );
-          final String key = meta.key.isNotEmpty ? meta.key : '$k';
+          final String key = meta.key.isNotEmpty ? meta.key : '${entry.key}';
           if (key.isNotEmpty) {
             result[key] = MusicMeta(
               key: key,
@@ -164,7 +179,7 @@ class MusicMetaNotifier extends Notifier<Map<String, MusicMeta>> {
             );
           }
         }
-      });
+      }
       return result;
     } catch (_) {
       return <String, MusicMeta>{};

@@ -1,7 +1,7 @@
 name: bili_benchmark
 description: "UP主解析 - B站UP主合集、爆款与字幕风格拆解"
 publish_to: 'none'
-version: 1.9.26+43
+version: 1.9.27+44
 
 environment:
   sdk: ^3.13.0

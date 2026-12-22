@@ -39,6 +39,9 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
   _LibraryTab _tab = _LibraryTab.all;
   String _query = '';
   final TextEditingController _searchController = TextEditingController();
+  bool _selectionMode = false;
+  bool _batchBusy = false;
+  final Set<String> _selectedKeys = <String>{};
 
   @override
   void dispose() {
@@ -57,6 +60,217 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
               t.bvid.toLowerCase().contains(q),
         )
         .toList(growable: false);
+  }
+
+  void _enterSelection([String? key]) {
+    if (_batchBusy) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    setState(() {
+      _selectionMode = true;
+      _selectedKeys.clear();
+      if (key != null) _selectedKeys.add(key);
+    });
+  }
+
+  void _exitSelection() {
+    if (!_selectionMode && _selectedKeys.isEmpty) return;
+    setState(() {
+      _selectionMode = false;
+      _selectedKeys.clear();
+    });
+  }
+
+  void _toggleSelected(String key) {
+    if (_batchBusy) return;
+    setState(() {
+      if (!_selectedKeys.add(key)) _selectedKeys.remove(key);
+    });
+  }
+
+  void _toggleSelectAll(List<MusicTrack> visible) {
+    if (_batchBusy || visible.isEmpty) return;
+    final Set<String> visibleKeys = visible
+        .map((MusicTrack t) => t.key)
+        .toSet();
+    final bool allSelected = visibleKeys.every(_selectedKeys.contains);
+    setState(() {
+      if (allSelected) {
+        _selectedKeys.removeAll(visibleKeys);
+      } else {
+        _selectedKeys.addAll(visibleKeys);
+      }
+    });
+  }
+
+  void _switchTab(_LibraryTab tab) {
+    if (_tab == tab) return;
+    setState(() {
+      _tab = tab;
+      _selectionMode = false;
+      _selectedKeys.clear();
+    });
+  }
+
+  void _onQueryChanged(String value) {
+    setState(() {
+      _query = value;
+      _selectionMode = false;
+      _selectedKeys.clear();
+    });
+  }
+
+  Future<void> _batchFavorite(List<MusicTrack> tracks) async {
+    if (_batchBusy || tracks.isEmpty) return;
+    final bool allFavorite = tracks.every((MusicTrack t) => t.favorite);
+    final MusicMetaNotifier notifier = ref.read(musicMetaProvider.notifier);
+    for (final MusicTrack t in tracks) {
+      notifier.setFavorite(t, !allFavorite);
+    }
+    _exitSelection();
+    _toast(allFavorite ? '已取消喜欢 ${tracks.length} 首' : '已喜欢 ${tracks.length} 首');
+  }
+
+  Future<void> _batchExport(List<MusicTrack> tracks) async {
+    if (_batchBusy) return;
+    final List<MusicTrack> cached = tracks
+        .where((MusicTrack t) => t.isCached)
+        .toList(growable: false);
+    if (cached.isEmpty) {
+      _toast('所选歌曲尚未缓存');
+      return;
+    }
+    setState(() => _batchBusy = true);
+    int ok = 0;
+    int fail = 0;
+    for (final MusicTrack t in cached) {
+      try {
+        await DownloadSaver.saveFile(
+          sourcePath: t.audioPath,
+          fileName: '${safeFilePart(t.displayTitle)}_音频.m4a',
+          mimeType: 'audio/mp4',
+        );
+        ok++;
+      } catch (_) {
+        fail++;
+      }
+    }
+    if (!mounted) return;
+    setState(() => _batchBusy = false);
+    _exitSelection();
+    _toast(fail == 0 ? '已保存 $ok 首到下载目录' : '已保存 $ok 首，$fail 首失败');
+  }
+
+  Future<void> _batchRemoveFromLibrary(List<MusicTrack> tracks) async {
+    if (_batchBusy || tracks.isEmpty) return;
+    final int count = tracks.length;
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        backgroundColor: Colors.white,
+        title: Text(
+          '从音乐库删除 $count 首？',
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+        ),
+        content: Text(
+          '将所选 $count 首歌曲从音乐库移除，不会删除原视频和本地缓存。',
+          style: const TextStyle(fontSize: 12.5, color: AppColors.muted),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text(
+              '删除',
+              style: TextStyle(color: AppColors.pinkDark),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final MusicMetaNotifier notifier = ref.read(musicMetaProvider.notifier);
+      for (final MusicTrack t in tracks) {
+        notifier.removeFromLibrary(t);
+      }
+      final String? currentKey = ref.read(musicPlayerProvider).current?.key;
+      if (currentKey != null &&
+          tracks.any((MusicTrack t) => t.key == currentKey)) {
+        await ref.read(musicPlayerProvider.notifier).dismissIf(currentKey);
+      }
+      ref.invalidate(musicLibraryProvider);
+      _exitSelection();
+      if (mounted) _toast('已从音乐库删除 $count 首');
+    } catch (e) {
+      if (mounted) _toast('删除失败：$e');
+    }
+  }
+
+  Future<void> _batchRemoveCached(List<MusicTrack> tracks) async {
+    if (_batchBusy) return;
+    final List<MusicTrack> cached = tracks
+        .where((MusicTrack t) => t.isCached)
+        .toList(growable: false);
+    if (cached.isEmpty) {
+      _toast('所选歌曲均未缓存');
+      return;
+    }
+    final int count = cached.length;
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        backgroundColor: Colors.white,
+        title: Text(
+          '删除 $count 首缓存？',
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+        ),
+        content: const Text(
+          '将删除所选歌曲的本地音频缓存，喜欢和最近播放记录会保留。',
+          style: TextStyle(fontSize: 12.5, color: AppColors.muted),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text(
+              '删除',
+              style: TextStyle(color: AppColors.pinkDark),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _batchBusy = true);
+    try {
+      final AudioDownloadRepository repository = ref.read(
+        audioDownloadRepositoryProvider,
+      );
+      for (final MusicTrack t in cached) {
+        await repository.removeCachedAudio(t.audioPath);
+      }
+      final String? currentKey = ref.read(musicPlayerProvider).current?.key;
+      if (currentKey != null &&
+          cached.any((MusicTrack t) => t.key == currentKey)) {
+        await ref.read(musicPlayerProvider.notifier).dismissIf(currentKey);
+      }
+      ref.invalidate(localLibraryProvider);
+      ref.invalidate(musicLibraryProvider);
+      if (!mounted) return;
+      setState(() => _batchBusy = false);
+      _exitSelection();
+      _toast('已删除 $count 首缓存');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _batchBusy = false);
+      _toast('删除失败：$e');
+    }
   }
 
   Future<void> _play(
@@ -258,23 +472,36 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
             };
             final List<MusicTrack> visible = _filter(base);
             final List<MusicTrack> allFiltered = _filter(library.tracks);
+            final List<MusicTrack> selectedTracks = _selectionMode
+                ? library.tracks
+                      .where((MusicTrack t) => _selectedKeys.contains(t.key))
+                      .toList(growable: false)
+                : const <MusicTrack>[];
             final MusicTrack? resumeTrack = library.recent.isEmpty
                 ? null
                 : library.recent.first;
-            return RefreshIndicator(
+            return Stack(
+              children: <Widget>[
+                RefreshIndicator(
               color: AppColors.ink,
               onRefresh: () async {
+                    if (_selectionMode) _exitSelection();
                 ref.invalidate(localLibraryProvider);
                 ref.invalidate(musicLibraryProvider);
                 await ref.read(musicLibraryProvider.future);
               },
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 22, 20, 132),
+                    padding: EdgeInsets.fromLTRB(
+                      20,
+                      22,
+                      20,
+                      _selectionMode ? 156 : 132,
+                    ),
                 physics: const AlwaysScrollableScrollPhysics(
                   parent: BouncingScrollPhysics(),
                 ),
                 children: <Widget>[
-                  _buildHeader(library),
+                      _buildHeader(library, visible, selectedTracks.length),
                   const SizedBox(height: 14),
                   if (library.tracks.isNotEmpty) ...<Widget>[
                     _buildSearchField(),
@@ -284,6 +511,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
                     _buildEmptyLibrary()
                   else ...<Widget>[
                     if (_tab == _LibraryTab.all &&
+                            !_selectionMode &&
                         _query.trim().isEmpty &&
                         resumeTrack != null) ...<Widget>[
                       _ContinueCard(
@@ -314,7 +542,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
                           ),
                         ),
                         const Spacer(),
-                        if (visible.isNotEmpty)
+                            if (!_selectionMode && visible.isNotEmpty)
                           TextButton.icon(
                             onPressed: () => _playAll(visible),
                             style: TextButton.styleFrom(
@@ -324,7 +552,8 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
                                 vertical: 2,
                               ),
                               minimumSize: const Size(0, 32),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
                             ),
                             icon: const Icon(
                               Icons.play_arrow_rounded,
@@ -375,9 +604,21 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
                           track: t,
                           isCurrent: player.current?.key == t.key,
                           isPlaying:
-                              player.current?.key == t.key && player.playing,
+                                  player.current?.key == t.key &&
+                                  player.playing,
                           isRecentTab: _tab == _LibraryTab.recent,
-                          onTap: () => _play(t, visible, i),
+                              selectionMode: _selectionMode,
+                              selected: _selectedKeys.contains(t.key),
+                              onLongPress: _selectionMode
+                                  ? null
+                                  : () => _enterSelection(t.key),
+                              onTap: () {
+                                if (_selectionMode) {
+                                  _toggleSelected(t.key);
+                                } else {
+                                  _play(t, visible, i);
+                                }
+                              },
                           onToggleFavorite: () => _toggleFavorite(t),
                           onOpenSubtitle: t.bvid.isEmpty
                               ? null
@@ -395,7 +636,9 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
                                     ),
                                   );
                                 },
-                          onExport: t.isCached ? () => _exportTrack(t) : null,
+                              onExport: t.isCached
+                                  ? () => _exportTrack(t)
+                                  : null,
                           onRemoveFromLibrary: () => _removeFromLibrary(t),
                           onRemoveCache: t.isCached
                               ? () => _removeCached(t)
@@ -407,6 +650,15 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
                   ],
                 ],
               ),
+                ),
+                if (_selectionMode)
+                  Positioned(
+                    left: 16,
+                    right: 16,
+                    bottom: 10,
+                    child: _buildSelectionBar(selectedTracks),
+                  ),
+              ],
             );
           },
         ),
@@ -414,17 +666,21 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     );
   }
 
-  Widget _buildHeader(MusicLibraryData library) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Row(
+  Widget _buildHeader(
+    MusicLibraryData library,
+    List<MusicTrack> visible,
+    int selectedCount,
+  ) {
+    final bool allSelected =
+        visible.isNotEmpty &&
+        visible.every((MusicTrack t) => _selectedKeys.contains(t.key));
+    return Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: <Widget>[
-            const Text(
-              '音乐库',
+        Text(
+          _selectionMode ? '已选 $selectedCount 首' : '音乐库',
               style: TextStyle(
-                fontSize: 26,
+            fontSize: _selectionMode ? 22 : 26,
                 fontWeight: FontWeight.w900,
                 color: AppColors.ink,
                 letterSpacing: -0.3,
@@ -432,20 +688,67 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
               ),
             ),
             const Spacer(),
-            if (library.tracks.isNotEmpty)
+        if (_selectionMode) ...<Widget>[
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: visible.isEmpty || _batchBusy
+                ? null
+                : () => _toggleSelectAll(visible),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              child: Text(
+                allSelected ? '取消全选' : '全选',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: visible.isEmpty || _batchBusy
+                      ? AppColors.tertiary
+                      : AppColors.muted,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _batchBusy ? null : _exitSelection,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+              child: Text(
+                '完成',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: _batchBusy ? AppColors.tertiary : AppColors.ink,
+                ),
+              ),
+            ),
+          ),
+        ] else if (library.tracks.isNotEmpty) ...<Widget>[
               Padding(
                 padding: const EdgeInsets.only(bottom: 2),
                 child: Text(
                   '${library.tracks.length} 首 · ${library.cachedCount} 首已缓存',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: AppColors.tertiary,
+              style: const TextStyle(fontSize: 11, color: AppColors.tertiary),
+            ),
+          ),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _enterSelection(),
+            child: const Padding(
+              padding: EdgeInsets.only(left: 8, top: 4, bottom: 2),
+              child: Text(
+                '多选',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.ink,
                   ),
                 ),
               ),
-          ],
         ),
         ],
+      ],
     );
   }
 
@@ -464,7 +767,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
           Expanded(
             child: TextField(
               controller: _searchController,
-              onChanged: (String value) => setState(() => _query = value),
+              onChanged: _onQueryChanged,
               style: const TextStyle(
                 fontSize: 13,
                 color: AppColors.ink,
@@ -483,7 +786,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
               behavior: HitTestBehavior.opaque,
               onTap: () {
                 _searchController.clear();
-                setState(() => _query = '');
+                _onQueryChanged('');
               },
               child: const Padding(
                 padding: EdgeInsets.all(2),
@@ -512,7 +815,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
             padding: const EdgeInsets.only(right: 22),
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () => setState(() => _tab = tab),
+              onTap: () => _switchTab(tab),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Column(
@@ -544,6 +847,79 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
             ),
           ),
       ],
+    );
+  }
+
+  Widget _buildSelectionBar(List<MusicTrack> selected) {
+    final bool hasSelected = selected.isNotEmpty && !_batchBusy;
+    final bool hasCached =
+        hasSelected && selected.any((MusicTrack t) => t.isCached);
+    final bool allFavorite =
+        hasSelected && selected.every((MusicTrack t) => t.favorite);
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.borderSoft),
+        boxShadow: const <BoxShadow>[
+          BoxShadow(
+            color: Color(0x14000000),
+            blurRadius: 18,
+            offset: Offset(0, 6),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (_batchBusy)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 6),
+              child: LinearProgressIndicator(
+                minHeight: 2,
+                color: AppColors.ink,
+                backgroundColor: Color(0xFFE3E6EA),
+              ),
+            ),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: _BatchAction(
+                  icon: allFavorite
+                      ? Icons.favorite_rounded
+                      : Icons.favorite_border_rounded,
+                  label: allFavorite ? '取消喜欢' : '喜欢',
+                  onTap: hasSelected ? () => _batchFavorite(selected) : null,
+                ),
+              ),
+              Expanded(
+                child: _BatchAction(
+                  icon: Icons.download_rounded,
+                  label: '保存本地',
+                  onTap: hasCached ? () => _batchExport(selected) : null,
+                ),
+              ),
+              Expanded(
+                child: _BatchAction(
+                  icon: Icons.remove_circle_outline_rounded,
+                  label: '移出音乐库',
+                  onTap: hasSelected
+                      ? () => _batchRemoveFromLibrary(selected)
+                      : null,
+                ),
+              ),
+              Expanded(
+                child: _BatchAction(
+                  icon: Icons.delete_outline_rounded,
+                  label: '删除缓存',
+                  onTap: hasCached ? () => _batchRemoveCached(selected) : null,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -759,7 +1135,10 @@ class _TrackTile extends StatelessWidget {
     required this.isCurrent,
     required this.isPlaying,
     required this.isRecentTab,
+    required this.selectionMode,
+    required this.selected,
     required this.onTap,
+    this.onLongPress,
     required this.onToggleFavorite,
     this.onOpenSubtitle,
     this.onExport,
@@ -771,7 +1150,10 @@ class _TrackTile extends StatelessWidget {
   final bool isCurrent;
   final bool isPlaying;
   final bool isRecentTab;
+  final bool selectionMode;
+  final bool selected;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final VoidCallback onToggleFavorite;
   final VoidCallback? onOpenSubtitle;
   final VoidCallback? onExport;
@@ -794,12 +1176,19 @@ class _TrackTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.transparent,
+      color: selectionMode && selected
+          ? AppColors.surfaceSoft
+          : Colors.transparent,
+      borderRadius: BorderRadius.circular(12),
       child: InkWell(
         onTap: onTap,
+        onLongPress: onLongPress,
         borderRadius: BorderRadius.circular(12),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 7),
+          padding: EdgeInsets.symmetric(
+            horizontal: selectionMode ? 6 : 0,
+            vertical: 7,
+          ),
           child: Row(
             children: <Widget>[
               Stack(
@@ -855,6 +1244,18 @@ class _TrackTile extends StatelessWidget {
                   ],
                 ),
               ),
+              if (selectionMode)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: Icon(
+                    selected
+                        ? Icons.check_circle_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    size: 22,
+                    color: selected ? AppColors.ink : AppColors.tertiary,
+                  ),
+                )
+              else ...<Widget>[
               if (track.favorite)
                 const Padding(
                   padding: EdgeInsets.only(left: 4, right: 2),
@@ -891,7 +1292,8 @@ class _TrackTile extends StatelessWidget {
                       onRemoveCache?.call();
                   }
                 },
-                itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+                  itemBuilder: (BuildContext context) =>
+                      <PopupMenuEntry<String>>[
                   PopupMenuItem<String>(
                     value: 'favorite',
                     height: 42,
@@ -1006,6 +1408,52 @@ class _TrackTile extends StatelessWidget {
                       ),
                     ),
                 ],
+              ),
+            ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BatchAction extends StatelessWidget {
+  const _BatchAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool enabled = onTap != null;
+    final Color color = enabled ? AppColors.ink : AppColors.tertiary;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Opacity(
+        opacity: enabled ? 1 : 0.42,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(icon, size: 20, color: color),
+              const SizedBox(height: 3),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: color,
+                ),
               ),
             ],
           ),

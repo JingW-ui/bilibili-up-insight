@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:bili_benchmark/core/network/relay_client.dart';
 import 'package:bili_benchmark/core/storage/preferences.dart';
 import 'package:bili_benchmark/core/widgets/video_card_actions.dart';
@@ -237,10 +239,7 @@ void main() {
     expect(prefs.getString('music_meta_v1'), contains('"inLibrary":true'));
 
     final ProviderSubscription<AsyncValue<MusicLibraryData>> sub = container
-        .listen<AsyncValue<MusicLibraryData>>(
-          musicLibraryProvider,
-          (_, _) {},
-        );
+        .listen<AsyncValue<MusicLibraryData>>(musicLibraryProvider, (_, _) {});
     addTearDown(sub.close);
     final MusicLibraryData data = await container.read(
       musicLibraryProvider.future,
@@ -251,9 +250,7 @@ void main() {
     expect(data.tracks.single.isCached, isFalse);
   });
 
-  testWidgets('紧凑视频卡片操作行在 156 / 164 宽度下不溢出', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('紧凑视频卡片操作行在 156 / 164 宽度下不溢出', (WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
@@ -279,10 +276,7 @@ void main() {
                         title: '新晋动态',
                       ),
                       const Spacer(),
-                      const Text(
-                        '1.2万',
-                        style: TextStyle(fontSize: 10),
-                      ),
+                      const Text('1.2万', style: TextStyle(fontSize: 10)),
                     ],
                   ),
                 ),
@@ -337,9 +331,7 @@ void main() {
     expect(find.text('已加入音乐库'), findsNothing);
   });
 
-  testWidgets('非音乐仍保留手动加入入口，确认后可加入音乐库', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('非音乐仍保留手动加入入口，确认后可加入音乐库', (WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -373,7 +365,10 @@ void main() {
     await tester.pumpAndSettle(const Duration(seconds: 3));
     expect(find.text('已加入'), findsOneWidget);
     expect(prefs.getString('music_meta_v1'), contains('"inLibrary":true'));
-    expect(prefs.getString('music_meta_v1'), contains('"mediaKind":"nonMusic"'));
+    expect(
+      prefs.getString('music_meta_v1'),
+      contains('"mediaKind":"nonMusic"'),
+    );
   });
 
   test('从音乐库删除后隐藏自动收集的条目，重新加入可恢复', () async {
@@ -408,8 +403,22 @@ void main() {
     final MusicMetaNotifier meta = container.read(musicMetaProvider.notifier);
 
     meta.removeFromLibrary(track);
-    expect(container.read(musicMetaProvider)[track.key]?.hiddenFromLibrary, isTrue);
-    expect(prefs.getString('music_meta_v1'), contains('"hiddenFromLibrary":true'));
+    expect(
+      container.read(musicMetaProvider)[track.key]?.hiddenFromLibrary,
+      isTrue,
+    );
+    final ProviderContainer reloaded = ProviderContainer(
+      overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+    );
+    addTearDown(reloaded.dispose);
+    expect(
+      reloaded.read(musicMetaProvider)[track.key]?.hiddenFromLibrary,
+      isTrue,
+    );
+    expect(
+      prefs.getString('music_meta_v1'),
+      contains('"hiddenFromLibrary":true'),
+    );
     container.invalidate(musicLibraryProvider);
     final MusicLibraryData hidden = await container.read(
       musicLibraryProvider.future,
@@ -417,7 +426,10 @@ void main() {
     expect(hidden.tracks, isEmpty);
 
     meta.addToLibrary(track);
-    expect(container.read(musicMetaProvider)[track.key]?.hiddenFromLibrary, isFalse);
+    expect(
+      container.read(musicMetaProvider)[track.key]?.hiddenFromLibrary,
+      isFalse,
+    );
     container.invalidate(musicLibraryProvider);
     final MusicLibraryData restored = await container.read(
       musicLibraryProvider.future,
@@ -464,8 +476,129 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('晴天'), findsNothing);
-    expect(prefs.getString('music_meta_v1'), contains('"hiddenFromLibrary":true'));
+    expect(
+      prefs.getString('music_meta_v1'),
+      contains('"hiddenFromLibrary":true'),
+    );
     expect(find.text('已从音乐库删除'), findsOneWidget);
+  });
+
+  testWidgets('音乐库支持多选批量喜欢和移出音乐库', (WidgetTester tester) async {
+    const List<SubtitleSource> songs = <SubtitleSource>[
+      SubtitleSource(
+        bvid: 'BVsong1',
+        title: '周杰伦《晴天》官方MV',
+        owner: 'UP',
+        cover: '',
+        duration: 269,
+        cid: 11,
+        tracks: <SubtitleTrackOption>[],
+      ),
+      SubtitleSource(
+        bvid: 'BVsong2',
+        title: '林俊杰《江南》官方MV',
+        owner: 'UP',
+        cover: '',
+        duration: 268,
+        cid: 12,
+        tracks: <SubtitleTrackOption>[],
+      ),
+      SubtitleSource(
+        bvid: 'BVsong3',
+        title: '邓紫棋《光年之外》官方MV',
+        owner: 'UP',
+        cover: '',
+        duration: 235,
+        cid: 13,
+        tracks: <SubtitleTrackOption>[],
+      ),
+    ];
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          localLibraryProvider.overrideWith(
+            (Ref ref) async =>
+                const LocalLibrary(videos: songs, audios: <CachedAudio>[]),
+          ),
+        ],
+        child: const MaterialApp(home: MusicLibraryPage()),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('多选'), findsOneWidget);
+    expect(find.textContaining('晴天'), findsOneWidget);
+
+    await tester.longPress(find.textContaining('晴天'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 1 首'), findsOneWidget);
+    expect(find.text('取消全选'), findsNothing);
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+    expect(find.text('多选'), findsOneWidget);
+
+    await tester.tap(find.text('多选'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 0 首'), findsOneWidget);
+    await tester.tap(find.text('全选'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 3 首'), findsOneWidget);
+    expect(find.text('取消全选'), findsOneWidget);
+    await tester.tap(find.text('喜欢'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('已喜欢 3 首'), findsOneWidget);
+    expect(find.text('多选'), findsOneWidget);
+    expect(find.text('喜欢 3'), findsOneWidget);
+
+    await tester.tap(find.text('多选'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('晴天'));
+    await tester.tap(find.textContaining('江南'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 2 首'), findsOneWidget);
+
+    await tester.tap(find.text('移出音乐库'));
+    await tester.pumpAndSettle();
+    expect(find.text('从音乐库删除 2 首？'), findsOneWidget);
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('晴天'), findsNothing);
+    expect(find.textContaining('江南'), findsNothing);
+    expect(find.textContaining('光年之外'), findsOneWidget);
+    expect(find.text('已从音乐库删除 2 首'), findsOneWidget);
+    expect(find.text('音乐库'), findsOneWidget);
+  });
+
+  test('音乐元数据能从持久化列表恢复喜欢与隐藏状态', () async {
+    const String key = 'BVsong_11';
+    await prefs.setString(
+      'music_meta_v1',
+      jsonEncode(<Map<String, dynamic>>[
+        <String, dynamic>{
+          'key': key,
+          'bvid': 'BVsong',
+          'cid': 11,
+          'title': '周杰伦《晴天》官方MV',
+          'owner': 'UP',
+          'cover': '',
+          'durationMs': 269000,
+          'favorite': true,
+          'inLibrary': false,
+          'hiddenFromLibrary': true,
+          'mediaKind': 'music',
+        },
+      ]),
+    );
+    final ProviderContainer container = ProviderContainer(
+      overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+    );
+    addTearDown(container.dispose);
+    final MusicMeta? meta = container.read(musicMetaProvider)[key];
+    expect(meta?.favorite, isTrue);
+    expect(meta?.hiddenFromLibrary, isTrue);
   });
 
   test('自动音乐库过滤明显非音乐，手动加入的仍保留', () async {
@@ -500,16 +633,15 @@ void main() {
     );
     addTearDown(container.dispose);
     final ProviderSubscription<AsyncValue<MusicLibraryData>> sub = container
-        .listen<AsyncValue<MusicLibraryData>>(
-          musicLibraryProvider,
-          (_, _) {},
-        );
+        .listen<AsyncValue<MusicLibraryData>>(musicLibraryProvider, (_, _) {});
     addTearDown(sub.close);
 
     MusicLibraryData data = await container.read(musicLibraryProvider.future);
     expect(data.tracks.map((MusicTrack t) => t.bvid), <String>['BVsong']);
 
-    container.read(musicMetaProvider.notifier).addToLibrary(
+    container
+        .read(musicMetaProvider.notifier)
+        .addToLibrary(
       const MusicTrack(
         bvid: 'BVtutorial',
         cid: 10,
@@ -521,10 +653,10 @@ void main() {
       ),
     );
     data = await container.read(musicLibraryProvider.future);
-    expect(
-      data.tracks.map((MusicTrack t) => t.bvid).toSet(),
-      <String>{'BVsong', 'BVtutorial'},
-    );
+    expect(data.tracks.map((MusicTrack t) => t.bvid).toSet(), <String>{
+      'BVsong',
+      'BVtutorial',
+    });
   });
 }
 

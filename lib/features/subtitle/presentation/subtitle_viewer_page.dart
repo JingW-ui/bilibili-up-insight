@@ -10,6 +10,7 @@ import '../../../core/platform/download_saver.dart';
 import '../../../core/storage/app_settings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/links.dart';
 import '../../benchmark/domain/subtitle_analysis.dart';
 import '../../benchmark/presentation/widgets/bench_widgets.dart';
 import '../application/local_asr_task_manager.dart';
@@ -101,7 +102,10 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
     return list;
   }
 
-  String _displayTrackName(SubtitleTrackOption? track, [SubtitleDocument? doc]) {
+  String _displayTrackName(
+    SubtitleTrackOption? track, [
+    SubtitleDocument? doc,
+  ]) {
     final String lan = doc?.track.lan ?? track?.lan ?? '';
     if (lan.startsWith('local-')) return '中文字幕';
     final String name = (doc?.track.displayName ?? track?.displayName ?? '')
@@ -322,7 +326,9 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
     }
     if (!mounted || seq != _loadSeq) return;
     final List<SubtitleTrackOption> visible = _visibleTracks(source);
-    final SubtitleTrackOption? preferred = visible.isEmpty ? null : visible.first;
+    final SubtitleTrackOption? preferred = visible.isEmpty
+        ? null
+        : visible.first;
 
     // 与网页端一致：按 CC/AI 字幕列表优先尝试完整字幕；没有完整 CC 时再由
     // 本地识别无缝补全，页面只展示可用字幕，不暴露来源与“不全”提示。
@@ -429,8 +435,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
       final SubtitleSource source = _source!;
       final SubtitleDocument? current = _doc;
       if (current != null &&
-          (current.track.lan.startsWith('local-') ||
-              !current.isIncomplete)) {
+          (current.track.lan.startsWith('local-') || !current.isIncomplete)) {
         return;
       }
       if (retry) {
@@ -458,8 +463,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
       }
       if (_autoEngine == null) {
         LocalAsrEngine engine = LocalAsrEngine.senseVoice;
-        if (ref.read(preferredAsrEngineProvider) ==
-            PreferredAsrEngine.system) {
+        if (ref.read(preferredAsrEngineProvider) == PreferredAsrEngine.system) {
           try {
             if (await ref.read(systemAsrRepositoryProvider).isAvailable()) {
               engine = LocalAsrEngine.system;
@@ -751,9 +755,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
       final String base = safeFilePart(
         doc.title.isEmpty ? widget.bvid : doc.title,
       );
-      final String trackName = safeFilePart(
-        _displayTrackName(doc.track, doc),
-      );
+      final String trackName = safeFilePart(_displayTrackName(doc.track, doc));
       String content = doc.plainText;
       String suffix = '';
       if (!asSrt && _view == _SubtitleView.script) {
@@ -958,7 +960,10 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Row(
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => unawaited(openBilibiliVideo(source.bvid)),
+                  child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     _VideoCover(url: source.cover),
@@ -1032,7 +1037,10 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
                     ),
                   ],
                 ),
-                if (visibleTracks.isNotEmpty || _doc != null || selectedTrack != null) ...<Widget>[
+                ),
+                if (visibleTracks.isNotEmpty ||
+                    _doc != null ||
+                    selectedTrack != null) ...<Widget>[
                   const SizedBox(height: 10),
                   Row(
                     children: <Widget>[
@@ -2174,4 +2182,3 @@ class _VideoCover extends StatelessWidget {
     );
   }
 }
-

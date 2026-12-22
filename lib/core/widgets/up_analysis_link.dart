@@ -20,7 +20,9 @@ class UpAnalysisLink extends StatelessWidget {
       onTap: () => context.push(
         Uri(
           path: '/up/$ownerMid',
-          queryParameters: <String, String>{if (ownerName.isNotEmpty) 'name': ownerName},
+          queryParameters: <String, String>{
+            if (ownerName.isNotEmpty) 'name': ownerName,
+          },
         ).toString(),
       ),
       child: const Padding(
@@ -31,21 +33,21 @@ class UpAnalysisLink extends StatelessWidget {
             Icon(
               Icons.person_search_rounded,
               size: 12,
-              color: AppColors.pinkDark,
+              color: AppColors.tertiary,
             ),
             SizedBox(width: 2),
             Text(
               'UP 主分析',
               style: TextStyle(
                 fontSize: 10.5,
-                fontWeight: FontWeight.w700,
-                color: AppColors.pinkDark,
+                fontWeight: FontWeight.w500,
+                color: AppColors.muted,
               ),
             ),
             Icon(
               Icons.chevron_right_rounded,
               size: 14,
-              color: AppColors.pinkDark,
+              color: AppColors.tertiary,
             ),
           ],
         ),
