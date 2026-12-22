@@ -168,6 +168,71 @@ class RelayClient {
     }
   }
 
+  /// 调用中继 `/ai/summary`：服务端用登录 Cookie 拉取指定 `lan` 的 B 站字幕并交给模型总结。
+  Future<Map<String, dynamic>> postAiSummary({
+    required String bvid,
+    required int cid,
+    required String lan,
+  }) async {
+    _ensureRelayConfigured();
+    try {
+      final Response<dynamic> res = await _dio.post<dynamic>(
+        '/ai/summary',
+        data: <String, dynamic>{'bvid': bvid, 'cid': cid, 'lan': lan},
+        options: Options(
+          headers: <String, String>{
+            ..._headers(),
+            'Content-Type': 'application/json',
+          },
+          sendTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 65),
+        ),
+      );
+      final dynamic body = res.data;
+      if (body is! Map) {
+        throw const RelayException(-1, 'AI 总结返回格式异常');
+      }
+      final Map<String, dynamic> map = Map<String, dynamic>.from(body);
+      final int code = (map['code'] as num?)?.toInt() ?? -1;
+      if (code != 0) {
+        throw RelayException(code, '${map['message'] ?? 'AI 总结失败'}');
+      }
+      final dynamic data = map['data'];
+      return data is Map
+          ? Map<String, dynamic>.from(data)
+          : <String, dynamic>{};
+    } on RelayException {
+      rethrow;
+    } on DioException catch (e) {
+      final dynamic responseData = e.response?.data;
+      final int status = e.response?.statusCode ?? -1;
+      if (responseData is Map && responseData['message'] != null) {
+        throw RelayException(status, '${responseData['message']}');
+      }
+      if (e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.receiveTimeout ||
+          e.type == DioExceptionType.sendTimeout) {
+        throw const RelayException(-2, 'AI 总结超时，请稍后重试');
+      }
+      if (status == 401) {
+        throw const RelayException(401, 'AI 总结需要先登录 B 站');
+      }
+      if (status == 404) {
+        throw const RelayException(404, '当前中继服务还没有 AI 总结接口，请更新服务端');
+      }
+      if (status == 429) {
+        throw const RelayException(429, '今日 AI 总结额度已用完，请明天再试');
+      }
+      if (status == 503) {
+        throw const RelayException(503, 'AI 总结暂不可用：服务端未配置模型');
+      }
+      throw RelayException(
+        status,
+        status == -1 ? '网络连接失败' : 'AI 总结失败（HTTP $status）',
+      );
+    }
+  }
+
   Never _mapDioError(DioException e) {
     if (e.type == DioExceptionType.connectionTimeout ||
         e.type == DioExceptionType.receiveTimeout ||

@@ -13,17 +13,22 @@ import '../../auth/presentation/bilibili_login_page.dart';
 import '../../benchmark/domain/subtitle_analysis.dart';
 import '../../benchmark/presentation/widgets/bench_widgets.dart';
 import '../application/local_asr_task_manager.dart';
+import '../data/ai_summary_repository.dart';
 import '../data/audio_download_repository.dart';
 import '../data/subtitle_extract_repository.dart';
+import '../domain/ai_summary.dart';
 import '../domain/local_asr_cues.dart' show systemAsrTrackLan;
 import '../domain/local_asr_progress.dart';
 import '../domain/subtitle_document.dart';
+import '../domain/subtitle_script.dart';
 import '../domain/subtitle_style_copy.dart';
 import '../domain/subtitle_word_cloud.dart';
 import 'audio_player_page.dart';
 import 'widgets/local_asr_sheet.dart';
 import 'widgets/word_cloud_view.dart';
 import '../../../core/widgets/cached_image.dart';
+
+enum _SubtitleView { timeline, script, plain, summary, style, wordCloud }
 
 class SubtitleViewerPage extends ConsumerStatefulWidget {
   const SubtitleViewerPage({
@@ -47,10 +52,14 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
   bool _loadingDoc = false;
   String _error = '';
   String _docError = '';
-  bool _timeline = true;
-  bool _showStyle = false;
-  bool _showWordCloud = false;
+  _SubtitleView _view = _SubtitleView.timeline;
   bool _saving = false;
+  String _scriptCacheKey = '';
+  SubtitleScript? _scriptCache;
+  AiSummary? _summary;
+  bool _summaryLoading = false;
+  String _summaryError = '';
+  int _summarySeq = 0;
   bool _audioDownloading = false;
   bool _audioCached = false;
   double? _audioProgress;
@@ -135,9 +144,22 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
       _selectedLan = localDoc.track.lan;
       _doc = localDoc;
       _docError = '';
-      _showStyle = false;
-      _showWordCloud = false;
-      _timeline = true;
+      _view = _SubtitleView.timeline;
+    });
+    _syncSummaryForTrack();
+  }
+
+  void _syncSummaryForTrack() {
+    final String lan = _selectedLan;
+    _summarySeq++;
+    final AiSummary? cached = lan.isEmpty
+        ? null
+        : ref.read(aiSummaryRepositoryProvider).load(widget.bvid, lan);
+    if (!mounted) return;
+    setState(() {
+      _summary = cached;
+      _summaryLoading = false;
+      _summaryError = '';
     });
   }
 
@@ -193,6 +215,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
         _loadingDoc = false;
       });
       unawaited(_refreshAudioCached());
+      _syncSummaryForTrack();
       return;
     }
     final SubtitleDocument? cached = force
@@ -205,6 +228,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
       _loading = false;
       _loadingDoc = false;
     });
+    _syncSummaryForTrack();
     unawaited(_refreshAudioCached());
     if (cached == null) {
       await _loadDocument(preferred, source, force);
@@ -256,7 +280,10 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
       _selectedLan = track.lan;
       _doc = cached;
       _docError = '';
+      _scriptCacheKey = '';
+      _scriptCache = null;
     });
+    _syncSummaryForTrack();
     if (cached == null) {
       await _loadDocument(track);
     }
@@ -365,9 +392,40 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
     if (picked != null) await _selectTrack(picked);
   }
 
+  SubtitleScript _scriptFor(SubtitleDocument doc) {
+    final String key =
+        '${doc.bvid}|${doc.track.lan}|${doc.cues.length}|'
+        '${doc.cues.isEmpty ? '' : doc.cues.last.to}|'
+        '${doc.cues.isEmpty ? '' : doc.cues.last.content.hashCode}';
+    if (_scriptCacheKey != key || _scriptCache == null) {
+      _scriptCache = buildSubtitleScript(doc.cues);
+      _scriptCacheKey = key;
+    }
+    return _scriptCache!;
+  }
+
+  String get _copyLabel {
+    if (_view == _SubtitleView.script) return '复制文稿';
+    if (_view == _SubtitleView.summary && _summary != null) return '复制总结';
+    return '复制全文';
+  }
+
   Future<void> _copyAll() async {
     final SubtitleDocument? doc = _doc;
     if (doc == null) return;
+    if (_view == _SubtitleView.script) {
+      final SubtitleScript script = _scriptFor(doc);
+      await Clipboard.setData(ClipboardData(text: script.text));
+      if (mounted) _toast('已复制文稿（${script.paragraphs.length} 段）');
+      return;
+    }
+    if (_view == _SubtitleView.summary && _summary != null) {
+      await Clipboard.setData(
+        ClipboardData(text: formatAiSummaryText(_summary!, title: doc.title)),
+      );
+      if (mounted) _toast('已复制 AI 总结');
+      return;
+    }
     await Clipboard.setData(ClipboardData(text: doc.plainText));
     if (mounted) {
       _toast(
@@ -375,6 +433,58 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
             ? '字幕可能不全，已复制当前 ${doc.cues.length} 条'
             : '已复制字幕全文（${doc.cues.length} 条）',
       );
+    }
+  }
+
+  Future<void> _copySummary() async {
+    final AiSummary? summary = _summary;
+    final SubtitleDocument? doc = _doc;
+    if (summary == null || doc == null) return;
+    await Clipboard.setData(
+      ClipboardData(text: formatAiSummaryText(summary, title: doc.title)),
+    );
+    if (mounted) _toast('已复制 AI 总结');
+  }
+
+  Future<void> _generateSummary() async {
+    final SubtitleDocument? doc = _doc;
+    final SubtitleSource? source = _source;
+    if (doc == null || source == null || _summaryLoading) return;
+    final String lan = doc.track.lan;
+    if (lan.isEmpty || lan.startsWith('local-')) return;
+    final AuthState auth = ref.read(authProvider);
+    if (!auth.isLoggedIn) {
+      setState(() => _summaryError = 'AI 总结需要先登录 B 站');
+      return;
+    }
+    final int seq = ++_summarySeq;
+    setState(() {
+      _summaryLoading = true;
+      _summaryError = '';
+    });
+    try {
+      final Map<String, dynamic> data = await ref
+          .read(relayClientProvider)
+          .postAiSummary(bvid: source.bvid, cid: source.cid, lan: lan);
+      final AiSummary? parsed = AiSummary.fromApi(data);
+      if (parsed == null) {
+        throw const RelayException(-1, 'AI 返回内容为空，请重试');
+      }
+      await ref
+          .read(aiSummaryRepositoryProvider)
+          .save(source.bvid, lan, parsed);
+      if (!mounted || seq != _summarySeq) return;
+      setState(() {
+        _summary = parsed;
+        _summaryLoading = false;
+        _summaryError = '';
+      });
+    } catch (e) {
+      if (!mounted || seq != _summarySeq) return;
+      setState(() {
+        _summaryLoading = false;
+        _summaryError = e is RelayException ? e.message : 'AI 总结失败，请稍后重试';
+      });
     }
   }
 
@@ -387,10 +497,22 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
         doc.title.isEmpty ? widget.bvid : doc.title,
       );
       final String trackName = safeFilePart(doc.track.shortName);
-      final String fileName = '${base}_$trackName.${asSrt ? 'srt' : 'txt'}';
+      String content = doc.plainText;
+      String suffix = '';
+      if (!asSrt && _view == _SubtitleView.script) {
+        content = _scriptFor(doc).text;
+        suffix = '_文稿';
+      } else if (!asSrt && _view == _SubtitleView.summary && _summary != null) {
+        content = formatAiSummaryText(_summary!, title: doc.title);
+        suffix = '_AI总结';
+      } else if (asSrt) {
+        content = doc.srt;
+      }
+      final String fileName =
+          '${base}_$trackName$suffix.${asSrt ? 'srt' : 'txt'}';
       final String path = await DownloadSaver.saveText(
         fileName: fileName,
-        content: asSrt ? doc.srt : doc.plainText,
+        content: content,
         mimeType: asSrt ? 'application/x-subrip' : 'text/plain',
       );
       if (mounted) _toast('已保存到 $path');
@@ -884,7 +1006,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
                 Expanded(
                   child: _ToolButton(
                     icon: Icons.copy_rounded,
-                    label: '复制全文',
+                    label: _copyLabel,
                     onTap: _doc == null ? null : _copyAll,
                   ),
                 ),
@@ -912,47 +1034,44 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Row(
-              children: <Widget>[
-                _ModeTab(
-                  label: '时间轴',
-                  selected: !_showStyle && !_showWordCloud && _timeline,
-                  onTap: () => setState(() {
-                    _showStyle = false;
-                    _showWordCloud = false;
-                    _timeline = true;
-                  }),
-                ),
-                const SizedBox(width: 4),
-                _ModeTab(
-                  label: '纯文本',
-                  selected: !_showStyle && !_showWordCloud && !_timeline,
-                  onTap: () => setState(() {
-                    _showStyle = false;
-                    _showWordCloud = false;
-                    _timeline = false;
-                  }),
-                ),
-                const SizedBox(width: 4),
-                _ModeTab(
-                  label: '风格分析',
-                  selected: _showStyle,
-                  onTap: () => setState(() {
-                    _showStyle = true;
-                    _showWordCloud = false;
-                  }),
-                ),
-                const SizedBox(width: 4),
-                _ModeTab(
-                  label: '词云分析',
-                  selected: _showWordCloud,
-                  onTap: () => setState(() {
-                    _showStyle = false;
-                    _showWordCloud = true;
-                  }),
-                ),
-              ],
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: <Widget>[
+                  _ModeTab(
+                    label: '时间轴',
+                    selected: _view == _SubtitleView.timeline,
+                    onTap: () => setState(() => _view = _SubtitleView.timeline),
+                  ),
+                  _ModeTab(
+                    label: '文稿模式',
+                    selected: _view == _SubtitleView.script,
+                    onTap: () => setState(() => _view = _SubtitleView.script),
+                  ),
+                  _ModeTab(
+                    label: '纯文本',
+                    selected: _view == _SubtitleView.plain,
+                    onTap: () => setState(() => _view = _SubtitleView.plain),
+                  ),
+                  _ModeTab(
+                    label: 'AI 总结',
+                    selected: _view == _SubtitleView.summary,
+                    onTap: () => setState(() => _view = _SubtitleView.summary),
+                  ),
+                  _ModeTab(
+                    label: '风格分析',
+                    selected: _view == _SubtitleView.style,
+                    onTap: () => setState(() => _view = _SubtitleView.style),
+                  ),
+                  _ModeTab(
+                    label: '词云分析',
+                    selected: _view == _SubtitleView.wordCloud,
+                    onTap: () =>
+                        setState(() => _view = _SubtitleView.wordCloud),
+                  ),
+                ],
+              ),
             ),
           ),
           Expanded(child: _buildDocumentArea(selectedTrack)),
@@ -1258,22 +1377,34 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
     }
     final SubtitleDocument? doc = _doc;
     if (doc == null) return const SizedBox.shrink();
-    if (_showStyle) return _buildStyleAnalysis(doc);
-    if (_showWordCloud) return _buildWordCloud(doc);
-    if (!_timeline) {
-      return SingleChildScrollView(
-        key: const ValueKey<String>('subtitle-plain'),
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
-        child: SelectableText(
-          doc.plainText,
-          style: const TextStyle(
-            fontSize: 13,
-            height: 1.75,
-            color: AppColors.ink,
+    switch (_view) {
+      case _SubtitleView.script:
+        return _buildScriptView(doc);
+      case _SubtitleView.summary:
+        return _buildAiSummaryView(doc);
+      case _SubtitleView.style:
+        return _buildStyleAnalysis(doc);
+      case _SubtitleView.wordCloud:
+        return _buildWordCloud(doc);
+      case _SubtitleView.plain:
+        return SingleChildScrollView(
+          key: const ValueKey<String>('subtitle-plain'),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
+          child: SelectableText(
+            doc.plainText,
+            style: const TextStyle(
+              fontSize: 13,
+              height: 1.75,
+              color: AppColors.ink,
+            ),
           ),
-        ),
-      );
+        );
+      case _SubtitleView.timeline:
+        return _buildTimeline(doc);
     }
+  }
+
+  Widget _buildTimeline(SubtitleDocument doc) {
     return ListView.separated(
       key: const ValueKey<String>('subtitle-timeline'),
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 40),
@@ -1316,6 +1447,445 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildScriptView(SubtitleDocument doc) {
+    final SubtitleScript script = _scriptFor(doc);
+    if (script.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 30),
+        children: const <Widget>[
+          NoticePanel(icon: Icons.article_outlined, text: '当前字幕没有可整理成文稿的有效文本。'),
+        ],
+      );
+    }
+    return ListView(
+      key: const ValueKey<String>('subtitle-script'),
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 40),
+      children: <Widget>[
+        Text(
+          '已把 ${script.originalCueCount} 条字幕整理为 ${script.paragraphs.length} 段 · 自动去语气词、补标点、按停顿分段',
+          style: const TextStyle(
+            fontSize: 10.5,
+            color: AppColors.tertiary,
+            height: 1.5,
+          ),
+        ),
+        const SizedBox(height: 14),
+        SelectionArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              for (final String paragraph in script.paragraphs)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: Text(
+                    paragraph,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      height: 1.85,
+                      color: AppColors.ink,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAiSummaryView(SubtitleDocument doc) {
+    final bool isLocalTrack = doc.track.lan.startsWith('local-');
+    if (isLocalTrack) {
+      return ListView(
+        key: const ValueKey<String>('subtitle-ai-summary-local'),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 30),
+        children: const <Widget>[
+          NoticePanel(
+            icon: Icons.auto_awesome_outlined,
+            text: 'AI 总结目前只支持 B 站字幕轨。\n当前是本地转写字幕，可以在上方切换回 B 站字幕后再试，或使用「文稿模式」整理本地文稿。',
+          ),
+        ],
+      );
+    }
+    if (_summaryLoading) {
+      return ListView(
+        key: const ValueKey<String>('subtitle-ai-summary-loading'),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 30),
+        children: <Widget>[
+          InfoPanel(
+            padding: const EdgeInsets.fromLTRB(16, 22, 16, 22),
+            child: Column(
+              children: const <Widget>[
+                SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2.2),
+                ),
+                SizedBox(height: 14),
+                Text(
+                  '正在阅读字幕并生成总结…',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink,
+                  ),
+                ),
+                SizedBox(height: 6),
+                Text(
+                  '通常需要几秒到十几秒，请保持页面打开',
+                  style: TextStyle(fontSize: 10.5, color: AppColors.tertiary),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+    if (_summaryError.isNotEmpty) {
+      return ListView(
+        key: const ValueKey<String>('subtitle-ai-summary-error'),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 30),
+        children: <Widget>[
+          NoticePanel(
+            icon: Icons.auto_awesome_outlined,
+            text: _summaryError,
+            actionLabel: '重试',
+            onAction: _generateSummary,
+            isError: true,
+          ),
+        ],
+      );
+    }
+    final AiSummary? summary = _summary;
+    if (summary == null) {
+      return ListView(
+        key: const ValueKey<String>('subtitle-ai-summary-empty'),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 30),
+        children: <Widget>[
+          InfoPanel(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.auto_awesome_outlined,
+                      size: 16,
+                      color: AppColors.pinkDark,
+                    ),
+                    SizedBox(width: 5),
+                    Text(
+                      'AI 总结',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '把当前字幕轨「${doc.track.displayName}」交给 AI，生成一句话总结、核心要点、章节时间线和关键词。',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    height: 1.55,
+                    color: AppColors.muted,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _generateSummary,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.pink,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size.fromHeight(40),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      textStyle: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+                    label: const Text('生成 AI 总结'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  '基于 B 站字幕生成，仅供参考；结果会缓存在本机，同一字幕轨重复查看不再消耗额度。',
+                  style: TextStyle(
+                    fontSize: 10,
+                    height: 1.5,
+                    color: AppColors.tertiary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+    return ListView(
+      key: const ValueKey<String>('subtitle-ai-summary-result'),
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 40),
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                '当前字幕轨：${doc.track.displayName}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  color: AppColors.tertiary,
+                ),
+              ),
+            ),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _copySummary,
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      Icons.copy_rounded,
+                      size: 13,
+                      color: AppColors.tertiary,
+                    ),
+                    SizedBox(width: 3),
+                    Text(
+                      '复制',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _generateSummary,
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      Icons.refresh_rounded,
+                      size: 13,
+                      color: AppColors.tertiary,
+                    ),
+                    SizedBox(width: 3),
+                    Text(
+                      '重新生成',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (summary.tldr.isNotEmpty) ...<Widget>[
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 13),
+            decoration: BoxDecoration(
+              color: AppColors.pinkSoft,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Text(
+                  '一句话总结',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.pinkDark,
+                    letterSpacing: 0.2,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                SelectableText(
+                  summary.tldr,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    height: 1.6,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+        if (summary.points.isNotEmpty) ...<Widget>[
+          const Text(
+            '核心要点',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+              color: AppColors.ink,
+            ),
+          ),
+          const SizedBox(height: 10),
+          for (int i = 0; i < summary.points.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Container(
+                    width: 18,
+                    height: 18,
+                    margin: const EdgeInsets.only(top: 1),
+                    alignment: Alignment.center,
+                    decoration: const BoxDecoration(
+                      color: AppColors.pinkSoft,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Text(
+                      '${i + 1}',
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.pinkDark,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: SelectableText(
+                      summary.points[i],
+                      style: const TextStyle(
+                        fontSize: 13,
+                        height: 1.65,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 8),
+        ],
+        if (summary.chapters.isNotEmpty) ...<Widget>[
+          const Text(
+            '章节时间线',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+              color: AppColors.ink,
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (final AiSummaryChapter chapter in summary.chapters)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceSoft,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      chapter.time,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.muted,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      chapter.title,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        height: 1.5,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 12),
+        ],
+        if (summary.keywords.isNotEmpty) ...<Widget>[
+          const Text(
+            '关键词',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+              color: AppColors.ink,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: <Widget>[
+              for (final String keyword in summary.keywords)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceSoft,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppColors.borderSoft),
+                  ),
+                  child: Text(
+                    keyword,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.muted,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+        ],
+        const Text(
+          '由 AI 根据当前 B 站字幕生成，内容可能有误，请以原视频为准。',
+          style: TextStyle(
+            fontSize: 10,
+            height: 1.5,
+            color: AppColors.tertiary,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1387,7 +1957,7 @@ class _ModeTab extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
         child: Text(
           label,
           style: TextStyle(
