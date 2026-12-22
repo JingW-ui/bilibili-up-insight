@@ -235,6 +235,47 @@ void main() {
     expect(await cacheDir.list().toList(), isEmpty);
   });
 
+  test('缓存音频会记录标题封面，可在本地资料中列出并删除', () async {
+    final _FakeAudioAdapter adapter = _FakeAudioAdapter();
+    final Dio dio = Dio(BaseOptions(baseUrl: 'https://relay.test'));
+    dio.httpClientAdapter = adapter;
+
+    final Directory tempDir = await Directory.systemTemp.createTemp(
+      'bili_audio_lib_tmp_',
+    );
+    final Directory cacheDir = await Directory.systemTemp.createTemp(
+      'bili_audio_lib_cache_',
+    );
+    addTearDown(() async {
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      if (await cacheDir.exists()) await cacheDir.delete(recursive: true);
+    });
+    final AudioDownloadRepository repo = AudioDownloadRepository(
+      RelayClient(dio: dio),
+      dio: dio,
+      tempDirProvider: () async => tempDir,
+      cacheDirProvider: () async => cacheDir,
+    );
+
+    await repo.ensureAudioCached(
+      bvid: 'BV1GJ411x7h7',
+      cid: 137649199,
+      title: '测试视频',
+      owner: '测试 UP',
+      cover: 'https://cdn.test/cover.jpg',
+    );
+    final List<CachedAudio> items = await repo.listCachedAudio();
+    expect(items, hasLength(1));
+    expect(items.single.title, '测试视频');
+    expect(items.single.owner, '测试 UP');
+    expect(items.single.cover, 'https://cdn.test/cover.jpg');
+    expect(items.single.sizeBytes, 2048);
+    expect(items.single.cachedAt, greaterThan(0));
+
+    await repo.removeCachedAudio(items.single.path);
+    expect(await repo.listCachedAudio(), isEmpty);
+  });
+
   test('全部节点 403 时返回明确错误并清理临时文件', () async {
     final _FakeAudioAdapter adapter = _FakeAudioAdapter(allForbidden: true);
     final Dio dio = Dio(BaseOptions(baseUrl: 'https://relay.test'));

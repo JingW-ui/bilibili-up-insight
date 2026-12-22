@@ -26,7 +26,8 @@ class LocalAsrRepository {
     Future<Directory> Function()? tempDirProvider,
   }) : _audioRepository = audioRepository,
        _modelRepository = modelRepository,
-       _channel = channel ?? const MethodChannel('com.jingwui.bili_benchmark/files'),
+       _channel =
+           channel ?? const MethodChannel('com.jingwui.bili_benchmark/files'),
        _tempDirProvider = tempDirProvider ?? getTemporaryDirectory;
 
   final AudioDownloadRepository _audioRepository;
@@ -46,13 +47,14 @@ class LocalAsrRepository {
     String? audioPath;
     String? pcmPath;
     try {
-      onProgress(
-        const LocalAsrProgress(stage: LocalAsrStage.preparingAudio),
-      );
+      onProgress(const LocalAsrProgress(stage: LocalAsrStage.preparingAudio));
       try {
         audioPath = await _audioRepository.ensureAudioCached(
           bvid: source.bvid,
           cid: source.cid,
+          title: source.title,
+          owner: source.owner,
+          cover: source.cover,
           onProgress: (int received, int total) {
             onProgress(
               LocalAsrProgress(
@@ -95,10 +97,7 @@ class LocalAsrRepository {
         throw const LocalAsrException('音频解码结果为空，请重试');
       }
 
-      final int threads = math.min(
-        4,
-        math.max(1, Platform.numberOfProcessors),
-      );
+      final int threads = math.min(4, math.max(1, Platform.numberOfProcessors));
       final List<SubtitleCue> cues = await _runAsrIsolate(
         paths: paths,
         pcmPath: pcmPath,
@@ -146,8 +145,11 @@ class LocalAsrRepository {
   }) async {
     final ReceivePort receivePort = ReceivePort();
     final ReceivePort errorPort = ReceivePort();
-    final Completer<List<SubtitleCue>> completer = Completer<List<SubtitleCue>>();
-    final StreamSubscription<dynamic> errorSub = errorPort.listen((dynamic msg) {
+    final Completer<List<SubtitleCue>> completer =
+        Completer<List<SubtitleCue>>();
+    final StreamSubscription<dynamic> errorSub = errorPort.listen((
+      dynamic msg,
+    ) {
       if (completer.isCompleted) return;
       String detail = '$msg';
       if (msg is List && msg.isNotEmpty) detail = '${msg.first}';

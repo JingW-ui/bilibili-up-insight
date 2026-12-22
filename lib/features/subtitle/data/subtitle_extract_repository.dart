@@ -62,6 +62,35 @@ class SubtitleExtractRepository {
     }
   }
 
+  /// 列出本机缓存过的视频来源（按最近查看/更新排序）。
+  List<SubtitleSource> listCachedSources() {
+    final Map<String, dynamic> meta = _loadMap(metaCacheKey);
+    final List<MapEntry<SubtitleSource, int>> items =
+        <MapEntry<SubtitleSource, int>>[];
+    for (final MapEntry<String, dynamic> entry in meta.entries) {
+      final dynamic raw = entry.value;
+      if (raw is! Map) continue;
+      try {
+        final SubtitleSource source = SubtitleSource.fromJson(
+          Map<String, dynamic>.from(raw),
+        );
+        items.add(
+          MapEntry<SubtitleSource, int>(
+            source,
+            (raw['ts'] as num?)?.toInt() ?? 0,
+          ),
+        );
+      } catch (_) {
+        // 跳过损坏的缓存条目。
+      }
+    }
+    items.sort(
+      (MapEntry<SubtitleSource, int> a, MapEntry<SubtitleSource, int> b) =>
+          b.value.compareTo(a.value),
+    );
+    return items.map((MapEntry<SubtitleSource, int> e) => e.key).toList();
+  }
+
   Future<void> _saveSource(SubtitleSource source) async {
     final Map<String, dynamic> meta = _loadMap(metaCacheKey);
     final Map<String, dynamic> entry = source.toJson()

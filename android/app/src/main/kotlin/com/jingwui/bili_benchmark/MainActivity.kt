@@ -2,10 +2,12 @@ package com.jingwui.bili_benchmark
 
 import android.content.ContentValues
 import android.content.Intent
+import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -19,6 +21,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.BufferedOutputStream
 import java.io.File
@@ -32,6 +35,10 @@ import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
     private val channelName = "com.jingwui.bili_benchmark/files"
+    private val audioPlayerChannelName = "com.jingwui.bili_benchmark/audio_player"
+    private var audioPlayer: MediaPlayer? = null
+    private var audioPlayerSpeed = 1.0f
+    private var audioCompleted = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -112,6 +119,157 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, audioPlayerChannelName)
+            .setMethodCallHandler { call, result -> handleAudioPlayerCall(call, result) }
+    }
+
+    override fun onDestroy() {
+        releaseAudioPlayer()
+        super.onDestroy()
+    }
+
+    private fun handleAudioPlayerCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "load" -> {
+                val path = call.argument<String>("path").orEmpty()
+                if (path.isEmpty() || !File(path).isFile) {
+                    result.error("AUDIO_LOAD_FAILED", "找不到音频文件", null)
+                    return
+                }
+                try {
+                    releaseAudioPlayer()
+                    val player = MediaPlayer().apply {
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                .build()
+                        )
+                        setDataSource(path)
+                        prepare()
+                        setOnCompletionListener { audioCompleted = true }
+                    }
+                    audioPlayer = player
+                    audioPlayerSpeed = 1.0f
+                    audioCompleted = false
+                    result.success(audioPlayerState())
+                } catch (e: Exception) {
+                    releaseAudioPlayer()
+                    result.error("AUDIO_LOAD_FAILED", e.message ?: "音频加载失败", null)
+                }
+            }
+            "play" -> {
+                val player = audioPlayer
+                if (player == null) {
+                    result.error("AUDIO_NOT_LOADED", "音频尚未加载", null)
+                    return
+                }
+                try {
+                    if (audioCompleted) {
+                        player.seekTo(0)
+                        audioCompleted = false
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        player.playbackParams = player.playbackParams
+                            .setSpeed(audioPlayerSpeed)
+                            .setPitch(1.0f)
+                    }
+                    player.start()
+                    result.success(audioPlayerState())
+                } catch (e: Exception) {
+                    result.error("AUDIO_PLAY_FAILED", e.message ?: "播放失败", null)
+                }
+            }
+            "pause" -> {
+                val player = audioPlayer
+                if (player != null && player.isPlaying) {
+                    try {
+                        player.pause()
+                    } catch (_: Exception) {
+                    }
+                }
+                result.success(audioPlayerState())
+            }
+            "seek" -> {
+                val player = audioPlayer
+                if (player == null) {
+                    result.error("AUDIO_NOT_LOADED", "音频尚未加载", null)
+                    return
+                }
+                val target = call.argument<Number>("positionMs")?.toLong() ?: 0L
+                try {
+                    player.seekTo(target.coerceIn(0L, player.duration.toLong().coerceAtLeast(0L)).toInt())
+                    audioCompleted = false
+                    result.success(audioPlayerState())
+                } catch (e: Exception) {
+                    result.error("AUDIO_SEEK_FAILED", e.message ?: "跳转失败", null)
+                }
+            }
+            "setSpeed" -> {
+                val speed = (call.argument<Number>("speed")?.toFloat() ?: 1.0f)
+                    .coerceIn(0.5f, 2.0f)
+                audioPlayerSpeed = speed
+                val player = audioPlayer
+                if (player != null && player.isPlaying && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    try {
+                        player.playbackParams = player.playbackParams
+                            .setSpeed(audioPlayerSpeed)
+                            .setPitch(1.0f)
+                    } catch (_: Exception) {
+                    }
+                }
+                result.success(audioPlayerState())
+            }
+            "state" -> result.success(audioPlayerState())
+            "stop" -> {
+                releaseAudioPlayer()
+                result.success(true)
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun audioPlayerState(): Map<String, Any> {
+        val player = audioPlayer
+        val playing = try {
+            player?.isPlaying == true
+        } catch (_: Exception) {
+            false
+        }
+        val position = try {
+            player?.currentPosition?.toLong() ?: 0L
+        } catch (_: Exception) {
+            0L
+        }
+        val duration = try {
+            player?.duration?.toLong()?.coerceAtLeast(0L) ?: 0L
+        } catch (_: Exception) {
+            0L
+        }
+        return mapOf(
+            "loaded" to (player != null),
+            "positionMs" to position,
+            "durationMs" to duration,
+            "playing" to playing,
+            "completed" to audioCompleted,
+            "speed" to audioPlayerSpeed.toDouble()
+        )
+    }
+
+    private fun releaseAudioPlayer() {
+        val player = audioPlayer
+        audioPlayer = null
+        audioCompleted = false
+        if (player != null) {
+            try {
+                if (player.isPlaying) player.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                player.release()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun sanitizeFileName(name: String, fallback: String = "字幕.txt"): String {

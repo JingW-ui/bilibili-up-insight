@@ -2,7 +2,10 @@ import 'dart:convert';
 
 import 'package:bili_benchmark/core/storage/preferences.dart';
 import 'package:bili_benchmark/features/ai_package/domain/ai_pack.dart';
+import 'package:bili_benchmark/features/ai_package/domain/local_library.dart';
 import 'package:bili_benchmark/features/ai_package/presentation/ai_package_page.dart';
+import 'package:bili_benchmark/features/subtitle/data/audio_download_repository.dart';
+import 'package:bili_benchmark/features/subtitle/domain/subtitle_document.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -33,9 +36,18 @@ Future<SharedPreferences> _prefsWith(List<AiPack> packs) async {
   return SharedPreferences.getInstance();
 }
 
-Widget _app(SharedPreferences prefs) {
+Widget _app(
+  SharedPreferences prefs, {
+  LocalLibrary library = const LocalLibrary(
+    videos: <SubtitleSource>[],
+    audios: <CachedAudio>[],
+  ),
+}) {
   return ProviderScope(
-    overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+    overrides: [
+      sharedPreferencesProvider.overrideWithValue(prefs),
+      localLibraryProvider.overrideWith((Ref ref) async => library),
+    ],
     child: const MaterialApp(home: AiPackagePage()),
   );
 }
@@ -69,7 +81,7 @@ void main() {
     await tester.pumpWidget(_app(prefs));
     await tester.pumpAndSettle();
 
-    expect(find.text('2 份'), findsOneWidget);
+    expect(find.textContaining('2 份数据包'), findsOneWidget);
     expect(find.text('影视飓风'), findsOneWidget);
     expect(find.text('含字幕分析'), findsOneWidget);
     expect(find.text('不含字幕分析'), findsOneWidget);
@@ -78,7 +90,7 @@ void main() {
     expect(find.text('查看'), findsNWidgets(2));
     expect(find.text('复制'), findsNWidgets(2));
     expect(find.text('导出'), findsNWidgets(2));
-    expect(find.text('搜索 UP 主或数据包内容'), findsNothing);
+    expect(find.text('搜索 UP 主、视频或音频'), findsNothing);
 
     await tester.tap(find.text('查看').first);
     await tester.pumpAndSettle();
@@ -99,7 +111,7 @@ void main() {
     ]);
     await tester.pumpWidget(_app(prefs));
     await tester.pumpAndSettle();
-    expect(find.text('搜索 UP 主或数据包内容'), findsOneWidget);
+    expect(find.text('搜索 UP 主、视频或音频'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), '何同学');
     await tester.pumpAndSettle();
@@ -108,12 +120,73 @@ void main() {
 
     await tester.enterText(find.byType(TextField), '不存在的关键词');
     await tester.pumpAndSettle();
-    expect(find.text('没有找到匹配的数据包'), findsOneWidget);
+    expect(find.text('没有找到匹配的本地资料'), findsOneWidget);
 
     await tester.tap(find.text('清除搜索'));
     await tester.pumpAndSettle();
     expect(find.text('影视飓风'), findsOneWidget);
+    await tester.drag(find.byType(ListView), const Offset(0, -420));
+    await tester.pumpAndSettle();
     expect(find.text('硬件茶谈'), findsOneWidget);
+  });
+
+  testWidgets('数据包页面可查看分析过的视频与缓存音频', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.reset);
+    final SharedPreferences prefs = await _prefsWith(<AiPack>[
+      _pack('a', '影视飓风'),
+    ]);
+    const LocalLibrary library = LocalLibrary(
+      videos: <SubtitleSource>[
+        SubtitleSource(
+          bvid: 'BV1test',
+          title: '测试视频标题',
+          owner: '测试 UP',
+          cover: '',
+          duration: 125,
+          cid: 1,
+          tracks: <SubtitleTrackOption>[
+            SubtitleTrackOption(
+              lan: 'zh-CN',
+              lanDoc: '中文',
+              isAi: false,
+              subtitleUrl: 'https://cdn.test/sub.json',
+            ),
+          ],
+        ),
+      ],
+      audios: <CachedAudio>[
+        CachedAudio(
+          path: '/tmp/test.m4a',
+          bvid: 'BV1test',
+          cid: 1,
+          title: '测试视频标题',
+          owner: '测试 UP',
+          cover: '',
+          sizeBytes: 2097152,
+          cachedAt: 1766320000000,
+        ),
+      ],
+    );
+    await tester.pumpWidget(_app(prefs, library: library));
+    await tester.pumpAndSettle();
+
+    expect(find.text('分析过的视频'), findsOneWidget);
+    expect(find.text('已缓存音频'), findsOneWidget);
+    expect(find.text('测试视频标题'), findsNWidgets(2));
+    expect(find.textContaining('1 条字幕轨'), findsOneWidget);
+    expect(find.textContaining('2.0 MB'), findsOneWidget);
+
+    await tester.tap(find.text('音频'));
+    await tester.pumpAndSettle();
+    expect(find.text('分析过的视频'), findsNothing);
+    expect(find.text('已缓存音频'), findsOneWidget);
+    expect(find.text('影视飓风'), findsNothing);
+
+    await tester.tap(find.byTooltip('删除缓存'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除缓存音频？'), findsOneWidget);
   });
 
   testWidgets('删除数据包后可通过撤销恢复', (WidgetTester tester) async {

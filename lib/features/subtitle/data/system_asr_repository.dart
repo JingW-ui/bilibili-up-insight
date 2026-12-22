@@ -51,9 +51,7 @@ class SystemAsrDiagnostics {
     if (version.isEmpty) {
       return sdkInt > 0 ? 'API $sdkInt' : '未知';
     }
-    return sdkInt > 0
-        ? 'Android $version（API $sdkInt）'
-        : 'Android $version';
+    return sdkInt > 0 ? 'Android $version（API $sdkInt）' : 'Android $version';
   }
 
   String get availabilityLabel {
@@ -167,6 +165,9 @@ class SystemAsrRepository {
         audioPath = await _audioRepository.ensureAudioCached(
           bvid: source.bvid,
           cid: source.cid,
+          title: source.title,
+          owner: source.owner,
+          cover: source.cover,
           onProgress: (int received, int total) {
             onProgress(
               LocalAsrProgress(

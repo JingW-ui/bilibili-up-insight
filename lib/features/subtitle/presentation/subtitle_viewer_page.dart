@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,9 +16,11 @@ import '../application/local_asr_task_manager.dart';
 import '../data/audio_download_repository.dart';
 import '../data/subtitle_extract_repository.dart';
 import '../domain/local_asr_cues.dart' show systemAsrTrackLan;
+import '../domain/local_asr_progress.dart';
 import '../domain/subtitle_document.dart';
 import '../domain/subtitle_style_copy.dart';
 import '../domain/subtitle_word_cloud.dart';
+import 'audio_player_page.dart';
 import 'widgets/local_asr_sheet.dart';
 import 'widgets/word_cloud_view.dart';
 import '../../../core/widgets/cached_image.dart';
@@ -48,7 +52,9 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
   bool _showWordCloud = false;
   bool _saving = false;
   bool _audioDownloading = false;
+  bool _audioCached = false;
   double? _audioProgress;
+  LocalAsrStage? _lastAsrStage;
   late final LocalAsrTaskManager _asrTasks;
   int _seenAsrOutcomeId = 0;
   bool _localAsrSheetOpen = false;
@@ -70,20 +76,38 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
 
   void _onAsrTaskChanged() {
     final LocalAsrOutcome? outcome = _asrTasks.lastOutcome;
-    if (outcome == null || outcome.id <= _seenAsrOutcomeId) return;
-    _seenAsrOutcomeId = outcome.id;
-    if (!mounted || outcome.bvid != widget.bvid) return;
-    final SubtitleDocument? doc = outcome.doc;
-    if (doc != null) {
-      _applyLocalDocument(doc);
-      final String name = outcome.engine == LocalAsrEngine.system
-          ? '系统识别'
-          : '本地转写';
-      _toast('$name完成，共 ${doc.cues.length} 条字幕');
-      return;
+    if (outcome != null && outcome.id > _seenAsrOutcomeId) {
+      _seenAsrOutcomeId = outcome.id;
+      if (mounted && outcome.bvid == widget.bvid) {
+        final SubtitleDocument? doc = outcome.doc;
+        if (doc != null) {
+          _applyLocalDocument(doc);
+          final String name = outcome.engine == LocalAsrEngine.system
+              ? '系统识别'
+              : '本地转写';
+          _toast('$name完成，共 ${doc.cues.length} 条字幕');
+        } else if (!_localAsrSheetOpen && (outcome.error ?? '').isNotEmpty) {
+          _toast(outcome.error!);
+        }
+      }
     }
-    if (!_localAsrSheetOpen && (outcome.error ?? '').isNotEmpty) {
-      _toast(outcome.error!);
+
+    final LocalAsrTaskSnapshot? active = _asrTasks.active;
+    final bool mine = active != null && active.bvid == widget.bvid;
+    if (mine) {
+      final LocalAsrStage stage = active.progress.stage;
+      if (stage != _lastAsrStage) {
+        _lastAsrStage = stage;
+        if (stage == LocalAsrStage.decoding ||
+            stage == LocalAsrStage.recognizing) {
+          unawaited(_refreshAudioCached());
+        }
+      }
+      if (mounted) setState(() {});
+    } else if (_lastAsrStage != null) {
+      _lastAsrStage = null;
+      unawaited(_refreshAudioCached());
+      if (mounted) setState(() {});
     }
   }
 
@@ -168,6 +192,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
         _loading = false;
         _loadingDoc = false;
       });
+      unawaited(_refreshAudioCached());
       return;
     }
     final SubtitleDocument? cached = force
@@ -180,6 +205,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
       _loading = false;
       _loadingDoc = false;
     });
+    unawaited(_refreshAudioCached());
     if (cached == null) {
       await _loadDocument(preferred, source, force);
     }
@@ -380,37 +406,83 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
     }
   }
 
-  Future<void> _downloadAudio(String title) async {
+  Future<void> _refreshAudioCached() async {
+    final SubtitleSource? source = _source;
+    if (source == null) return;
+    final bool cached = await ref
+        .read(audioDownloadRepositoryProvider)
+        .isAudioCached(bvid: source.bvid, cid: source.cid);
+    if (mounted && cached != _audioCached) {
+      setState(() => _audioCached = cached);
+    }
+  }
+
+  Future<void> _pushPlayer(String path, SubtitleSource source) async {
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (BuildContext context) => AudioPlayerPage(
+          audioPath: path,
+          title: source.title,
+          owner: source.owner,
+          cover: source.cover,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _onAudioTap() async {
     final SubtitleSource? source = _source;
     if (source == null || _audioDownloading) return;
+    final AudioDownloadRepository repo = ref.read(
+      audioDownloadRepositoryProvider,
+    );
+    if (_audioCached &&
+        await repo.isAudioCached(bvid: source.bvid, cid: source.cid)) {
+      final String path = await repo.cachedAudioPath(
+        bvid: source.bvid,
+        cid: source.cid,
+      );
+      if (!mounted) return;
+      await _pushPlayer(path, source);
+      return;
+    }
+    if (!mounted) return;
     setState(() {
       _audioDownloading = true;
       _audioProgress = null;
+      _audioCached = false;
     });
     try {
-      final String path = await ref
-          .read(audioDownloadRepositoryProvider)
-          .downloadAudio(
-            bvid: widget.bvid,
-            cid: source.cid,
-            title: title,
-            onProgress: (int received, int total) {
-              if (!mounted) return;
-              final double? next = total > 0
-                  ? (received / total).clamp(0.0, 1.0).toDouble()
-                  : null;
-              if (next != _audioProgress) {
-                setState(() => _audioProgress = next);
-              }
-            },
-          );
-      if (mounted) _toast('音频已保存到 $path');
+      final String path = await repo.ensureAudioCached(
+        bvid: source.bvid,
+        cid: source.cid,
+        title: source.title,
+        owner: source.owner,
+        cover: source.cover,
+        onProgress: (int received, int total) {
+          if (!mounted) return;
+          final double? next = total > 0
+              ? (received / total).clamp(0.0, 1.0).toDouble()
+              : null;
+          if (next != _audioProgress) {
+            setState(() => _audioProgress = next);
+          }
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _audioDownloading = false;
+        _audioProgress = null;
+        _audioCached = true;
+      });
+      await _pushPlayer(path, source);
     } catch (e) {
       if (mounted) {
         _toast(e is RelayException ? e.message : '音频下载失败：$e');
       }
     } finally {
-      if (mounted) {
+      if (mounted && (_audioDownloading || _audioProgress != null)) {
         setState(() {
           _audioDownloading = false;
           _audioProgress = null;
@@ -523,6 +595,15 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
         ? source.title
         : (widget.initialTitle.isNotEmpty ? widget.initialTitle : widget.bvid);
     final SubtitleTrackOption? selectedTrack = _trackFor(source, _selectedLan);
+    final LocalAsrTaskSnapshot? activeAsr = _asrTasks.active;
+    final bool asrPreparing =
+        activeAsr != null &&
+        activeAsr.bvid == widget.bvid &&
+        activeAsr.progress.stage == LocalAsrStage.preparingAudio;
+    final bool audioBusy = _audioDownloading || asrPreparing;
+    final double? audioFraction = _audioDownloading
+        ? _audioProgress
+        : (asrPreparing ? activeAsr.progress.fraction : null);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -658,7 +739,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
                 const SizedBox(height: 8),
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: _audioDownloading ? null : () => _downloadAudio(title),
+                  onTap: audioBusy ? null : _onAudioTap,
                   child: Row(
                     children: <Widget>[
                       const Icon(
@@ -667,36 +748,46 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
                         color: AppColors.muted,
                       ),
                       const SizedBox(width: 5),
-                      const Text(
-                        '下载音频',
-                        style: TextStyle(
+                      Text(
+                        _audioCached && !audioBusy ? '已缓存 · 播放' : '下载音频',
+                        style: const TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
                           color: AppColors.muted,
                         ),
                       ),
                       const SizedBox(width: 6),
-                      const Expanded(
+                      Expanded(
                         child: Text(
-                          'm4a · 用于本地重新提取字幕',
+                          audioBusy
+                              ? '正在缓存音频，完成后可播放或导出'
+                              : (_audioCached
+                                    ? '应用内缓存 · 可重复播放或导出'
+                                    : 'm4a · 应用内播放，可导出'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontSize: 10.5,
                             color: AppColors.tertiary,
                           ),
                         ),
                       ),
-                      if (_audioDownloading)
+                      if (audioBusy)
                         Text(
-                          _audioProgress == null
+                          audioFraction == null
                               ? '下载中…'
-                              : '下载中 ${(_audioProgress! * 100).round()}%',
+                              : '下载中 ${(audioFraction * 100).round()}%',
                           style: const TextStyle(
                             fontSize: 10.5,
                             fontWeight: FontWeight.w700,
                             color: AppColors.muted,
                           ),
+                        )
+                      else if (_audioCached)
+                        const Icon(
+                          Icons.play_arrow_rounded,
+                          size: 18,
+                          color: AppColors.pink,
                         )
                       else
                         const Icon(

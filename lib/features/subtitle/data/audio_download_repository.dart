@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -9,6 +10,28 @@ import '../../../core/network/relay_client.dart';
 import '../../../core/platform/download_saver.dart';
 import '../domain/audio_track.dart';
 import '../domain/subtitle_document.dart' show safeFilePart;
+
+class CachedAudio {
+  const CachedAudio({
+    required this.path,
+    required this.bvid,
+    required this.cid,
+    required this.title,
+    required this.owner,
+    required this.cover,
+    required this.sizeBytes,
+    required this.cachedAt,
+  });
+
+  final String path;
+  final String bvid;
+  final int cid;
+  final String title;
+  final String owner;
+  final String cover;
+  final int sizeBytes;
+  final int cachedAt;
+}
 
 /// 下载视频音频（m4a）到手机「下载/UP主解析/」。
 ///
@@ -36,6 +59,8 @@ class AudioDownloadRepository {
   final Future<Directory> Function() _tempDirProvider;
   final Future<Directory> Function() _cacheDirProvider;
   final Map<String, Future<String>> _cacheInflight = <String, Future<String>>{};
+  final Map<String, Set<void Function(int received, int total)>>
+  _progressListeners = <String, Set<void Function(int received, int total)>>{};
 
   static const String desktopUserAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -112,30 +137,83 @@ class AudioDownloadRepository {
     return tempPath;
   }
 
-  /// 按 `bvid + cid` 缓存音频到应用私有目录，供多次转写/后续播放复用。
+  Future<String> cachedAudioPath({
+    required String bvid,
+    required int cid,
+  }) async {
+    final Directory dir = await _cacheDirProvider();
+    return '${dir.path}/${safeFilePart(bvid)}_$cid.m4a';
+  }
+
+  /// 是否已有完整音频缓存（大于 1KB，与 ensureAudioCached 的判定一致）。
+  Future<bool> isAudioCached({required String bvid, required int cid}) async {
+    final File file = File(await cachedAudioPath(bvid: bvid, cid: cid));
+    return await file.exists() && await file.length() > 1024;
+  }
+
+  /// 按 `bvid + cid` 缓存音频到应用私有目录，供多次转写/播放复用。
   ///
   /// 已存在完整缓存时直接返回，不再请求 playurl 或 CDN；并发调用同一个视频
-  /// 会共享同一个下载 Future，避免音频下载与 ASR 同时各下一份。
+  /// 会共享同一个下载任务和进度回调，避免音频下载与 ASR 同时各下一份。
   Future<String> ensureAudioCached({
     required String bvid,
     required int cid,
+    String title = '',
+    String owner = '',
+    String cover = '',
     void Function(int received, int total)? onProgress,
   }) async {
     final String key = '${safeFilePart(bvid)}_$cid';
-    final Future<String>? running = _cacheInflight[key];
-    if (running != null) return running;
-    final Future<String> future = _ensureAudioCached(
-      key: key,
-      bvid: bvid,
-      cid: cid,
-      onProgress: onProgress,
-    );
-    _cacheInflight[key] = future;
+    final Set<void Function(int received, int total)> listeners =
+        _progressListeners.putIfAbsent(
+          key,
+          () => <void Function(int received, int total)>{},
+        );
+    if (onProgress != null) listeners.add(onProgress);
+    Future<String>? owned;
     try {
-      return await future;
+      final Future<String>? running = _cacheInflight[key];
+      final String path;
+      if (running != null) {
+        path = await running;
+      } else {
+        final Future<String> future = _ensureAudioCached(
+          key: key,
+          bvid: bvid,
+          cid: cid,
+        );
+        owned = future;
+        _cacheInflight[key] = future;
+        path = await future;
+      }
+      await _saveAudioMetadata(
+        key: key,
+        bvid: bvid,
+        cid: cid,
+        title: title,
+        owner: owner,
+        cover: cover,
+      );
+      return path;
     } finally {
-      if (identical(_cacheInflight[key], future)) {
+      if (onProgress != null) listeners.remove(onProgress);
+      if (listeners.isEmpty) _progressListeners.remove(key);
+      if (owned != null && identical(_cacheInflight[key], owned)) {
         _cacheInflight.remove(key);
+      }
+    }
+  }
+
+  void _notifyProgress(String key, int received, int total) {
+    final Set<void Function(int received, int total)>? listeners =
+        _progressListeners[key];
+    if (listeners == null || listeners.isEmpty) return;
+    for (final void Function(int received, int total) listener
+        in List<void Function(int received, int total)>.of(listeners)) {
+      try {
+        listener(received, total);
+      } catch (_) {
+        // 单个进度回调异常不影响下载。
       }
     }
   }
@@ -144,11 +222,10 @@ class AudioDownloadRepository {
     required String key,
     required String bvid,
     required int cid,
-    void Function(int received, int total)? onProgress,
   }) async {
-    final Directory dir = await _cacheDirProvider();
+    final String cachePath = await cachedAudioPath(bvid: bvid, cid: cid);
+    final Directory dir = Directory(cachePath).parent;
     if (!await dir.exists()) await dir.create(recursive: true);
-    final String cachePath = '${dir.path}/$key.m4a';
     final File cacheFile = File(cachePath);
     if (await cacheFile.exists() && await cacheFile.length() > 1024) {
       return cachePath;
@@ -161,7 +238,12 @@ class AudioDownloadRepository {
     final String partPath = '$cachePath.part';
     await deleteCachedAudio(partPath);
     try {
-      await _downloadTrackTo(track, partPath, onProgress: onProgress);
+      await _downloadTrackTo(
+        track,
+        partPath,
+        onProgress: (int received, int total) =>
+            _notifyProgress(key, received, total),
+      );
       final File partFile = File(partPath);
       if (!await partFile.exists() || await partFile.length() <= 1024) {
         throw const RelayException(-1, '下载到的音频内容为空');
@@ -218,6 +300,134 @@ class AudioDownloadRepository {
       if (await tempFile.exists()) await tempFile.delete();
     } catch (_) {
       // 临时文件清理失败不影响结果。
+    }
+  }
+
+  Future<Map<String, dynamic>> _readAudioIndex(Directory dir) async {
+    final File indexFile = File('${dir.path}/audio_index.json');
+    if (!await indexFile.exists()) return <String, dynamic>{};
+    try {
+      final dynamic decoded = jsonDecode(await indexFile.readAsString());
+      return decoded is Map
+          ? Map<String, dynamic>.from(decoded)
+          : <String, dynamic>{};
+    } catch (_) {
+      return <String, dynamic>{};
+    }
+  }
+
+  Future<void> _writeAudioIndex(
+    Directory dir,
+    Map<String, dynamic> index,
+  ) async {
+    try {
+      final File indexFile = File('${dir.path}/audio_index.json');
+      await indexFile.writeAsString(jsonEncode(index), flush: true);
+    } catch (_) {
+      // 索引只用于展示标题封面，写入失败不影响音频本身。
+    }
+  }
+
+  Future<void> _saveAudioMetadata({
+    required String key,
+    required String bvid,
+    required int cid,
+    required String title,
+    required String owner,
+    required String cover,
+  }) async {
+    if (title.isEmpty && owner.isEmpty && cover.isEmpty) return;
+    final Directory dir = await _cacheDirProvider();
+    if (!await dir.exists()) return;
+    final Map<String, dynamic> index = await _readAudioIndex(dir);
+    final Map<String, dynamic> old = index[key] is Map
+        ? Map<String, dynamic>.from(index[key] as Map)
+        : <String, dynamic>{};
+    index[key] = <String, dynamic>{
+      ...old,
+      'bvid': bvid,
+      'cid': cid,
+      'title': title.isNotEmpty ? title : (old['title'] ?? ''),
+      'owner': owner.isNotEmpty ? owner : (old['owner'] ?? ''),
+      'cover': cover.isNotEmpty ? cover : (old['cover'] ?? ''),
+      'ts': DateTime.now().millisecondsSinceEpoch,
+    };
+    await _writeAudioIndex(dir, index);
+  }
+
+  /// 列出应用内已缓存的音频（含标题/封面等元数据）。
+  Future<List<CachedAudio>> listCachedAudio() async {
+    final Directory dir = await _cacheDirProvider();
+    if (!await dir.exists()) return const <CachedAudio>[];
+    final Map<String, dynamic> index = await _readAudioIndex(dir);
+    final List<CachedAudio> result = <CachedAudio>[];
+    await for (final FileSystemEntity entity in dir.list()) {
+      if (entity is! File || !entity.path.endsWith('.m4a')) continue;
+      final int size;
+      try {
+        size = await entity.length();
+      } catch (_) {
+        continue;
+      }
+      if (size <= 1024) continue;
+      final String name = entity.path.split(Platform.pathSeparator).last;
+      final String key = name.substring(0, name.length - 4);
+      final Map<String, dynamic> meta = index[key] is Map
+          ? Map<String, dynamic>.from(index[key] as Map)
+          : <String, dynamic>{};
+      String bvid = '${meta['bvid'] ?? ''}';
+      int cid = (meta['cid'] as num?)?.toInt() ?? 0;
+      if (bvid.isEmpty || cid <= 0) {
+        final int split = key.lastIndexOf('_');
+        if (split > 0) {
+          bvid = key.substring(0, split);
+          cid = int.tryParse(key.substring(split + 1)) ?? 0;
+        } else {
+          bvid = key;
+        }
+      }
+      int ts = (meta['ts'] as num?)?.toInt() ?? 0;
+      if (ts <= 0) {
+        try {
+          ts = (await entity.lastModified()).millisecondsSinceEpoch;
+        } catch (_) {
+          ts = 0;
+        }
+      }
+      result.add(
+        CachedAudio(
+          path: entity.path,
+          bvid: bvid,
+          cid: cid,
+          title: '${meta['title'] ?? ''}',
+          owner: '${meta['owner'] ?? ''}',
+          cover: '${meta['cover'] ?? ''}',
+          sizeBytes: size,
+          cachedAt: ts,
+        ),
+      );
+    }
+    result.sort(
+      (CachedAudio a, CachedAudio b) => b.cachedAt.compareTo(a.cachedAt),
+    );
+    return result;
+  }
+
+  /// 删除某个应用内音频缓存及其索引记录。
+  Future<void> removeCachedAudio(String path) async {
+    await deleteCachedAudio(path);
+    try {
+      final Directory dir = await _cacheDirProvider();
+      final String name = path.split(Platform.pathSeparator).last;
+      final String key = name.endsWith('.m4a')
+          ? name.substring(0, name.length - 4)
+          : name;
+      final Map<String, dynamic> index = await _readAudioIndex(dir);
+      if (index.remove(key) != null) {
+        await _writeAudioIndex(dir, index);
+      }
+    } catch (_) {
+      // 索引清理失败不影响文件删除。
     }
   }
 
