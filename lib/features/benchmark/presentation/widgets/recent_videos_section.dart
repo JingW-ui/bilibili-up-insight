@@ -39,7 +39,7 @@ class RecentVideosSection extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         SizedBox(
-          height: 168,
+          height: 150,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
@@ -110,30 +110,85 @@ class _RecentVideoCard extends StatelessWidget {
                             size: 26,
                             color: AppColors.tertiary,
                           ),
-                        if (video.length > 0)
-                          Positioned(
-                            right: 5,
-                            bottom: 5,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0x99000000),
-                                borderRadius: BorderRadius.circular(5),
-                              ),
-                              child: Text(
-                                fmtDuration(video.length),
-                                style: const TextStyle(
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.white,
-                                  height: 1.15,
-                                ),
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: Container(
+                            padding: const EdgeInsets.fromLTRB(6, 18, 6, 5),
+                            decoration: const BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: <Color>[
+                                  Color(0x00000000),
+                                  Color(0xB3000000),
+                                ],
                               ),
                             ),
+                            child: Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: Row(
+                                    children: <Widget>[
+                                      const Icon(
+                                        Icons.play_arrow_rounded,
+                                        size: 12,
+                                        color: Colors.white,
+                                      ),
+                                      const SizedBox(width: 1),
+                                      Text(
+                                        video.play > 0
+                                            ? fmtCount(video.play)
+                                            : '—',
+                                        maxLines: 1,
+                                        style: const TextStyle(
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.white,
+                                          height: 1.1,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 7),
+                                      const Icon(
+                                        Icons.forum_outlined,
+                                        size: 11,
+                                        color: Colors.white,
+                                      ),
+                                      const SizedBox(width: 2),
+                                      Flexible(
+                                        child: Text(
+                                          fmtCount(video.danmaku),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: Colors.white,
+                                            height: 1.1,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (video.length > 0) ...<Widget>[
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    fmtSec(video.length),
+                                    maxLines: 1,
+                                    style: const TextStyle(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.white,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
                           ),
+                        ),
                       ],
                     ),
                   ),
@@ -152,38 +207,6 @@ class _RecentVideoCard extends StatelessWidget {
                       height: 1.35,
                     ),
                   ),
-                ),
-                const SizedBox(height: 3),
-                Row(
-                  children: <Widget>[
-                    const Icon(
-                      Icons.play_arrow_rounded,
-                      size: 12,
-                      color: AppColors.ink,
-                    ),
-                    const SizedBox(width: 1),
-                    Text(
-                      '${video.play > 0 ? fmtCount(video.play) : '—'} 播放',
-                      style: const TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w500,
-                        color: AppColors.ink,
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    Expanded(
-                      child: Text(
-                        '弹 ${fmtCount(video.danmaku)} · 评 ${fmtCount(video.comment)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.right,
-                        style: const TextStyle(
-                          fontSize: 9,
-                          color: AppColors.tertiary,
-                        ),
-                      ),
-                    ),
-                  ],
                 ),
               ],
             ),
