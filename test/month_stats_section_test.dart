@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('时长分布合并展示投稿占比与播放中位，日历和热力保持紧凑', (WidgetTester tester) async {
+  testWidgets('时长分布用饼图展示有投稿的分档，0 条分档不出现', (WidgetTester tester) async {
     final int now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final List<UpVideo> videos = <UpVideo>[
       for (int i = 0; i < 5; i++)
@@ -76,15 +76,17 @@ void main() {
     await tester.pump();
 
     expect(find.text('时长分布'), findsOneWidget);
-    expect(find.text('投稿占比'), findsOneWidget);
-    expect(find.text('播放中位'), findsOneWidget);
-    expect(find.text('各时长档播放中位'), findsNothing);
-    expect(find.textContaining('5 条 · 63%'), findsOneWidget);
-    expect(find.textContaining('2 条 · 25%'), findsOneWidget);
-    expect(find.text('中位 460万'), findsOneWidget);
-    expect(find.text('中位 520万'), findsOneWidget);
-    expect(find.text('中位 300万'), findsOneWidget);
-    expect(find.text('样本少'), findsNWidgets(2));
+    expect(find.byKey(const Key('duration_pie_chart')), findsOneWidget);
+    expect(find.text('条投稿'), findsOneWidget);
+    expect(find.text('投稿占比'), findsNothing);
+    expect(find.text('0 条'), findsNothing);
+    expect(find.textContaining('其余'), findsNothing);
+    expect(find.text('62.5%'), findsOneWidget);
+    expect(find.text('25%'), findsOneWidget);
+    expect(find.text('12.5%'), findsOneWidget);
+    expect(find.text('5 条 · 中位 460万'), findsOneWidget);
+    expect(find.text('2 条 · 中位 520万 · 样本少'), findsOneWidget);
+    expect(find.text('1 条 · 中位 300万 · 样本少'), findsOneWidget);
     expect(find.textContaining('天有投稿'), findsOneWidget);
     expect(find.text('发布时间热力'), findsOneWidget);
     expect(tester.takeException(), isNull);

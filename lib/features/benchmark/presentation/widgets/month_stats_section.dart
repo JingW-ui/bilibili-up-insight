@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_colors.dart';
@@ -16,9 +18,13 @@ class MonthStatsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final int maxBucket = stats.buckets.fold<int>(
+    final List<int> activeBuckets = <int>[
+      for (int i = 0; i < stats.buckets.length; i++)
+        if (stats.buckets[i].count > 0) i,
+    ];
+    final int totalBucketCount = activeBuckets.fold<int>(
       0,
-      (int m, DurationBucket b) => b.count > m ? b.count : m,
+      (int sum, int i) => sum + stats.buckets[i].count,
     );
     final int maxCal = stats.calendar.fold<int>(
       0,
@@ -136,57 +142,89 @@ class MonthStatsSection extends StatelessWidget {
             text: '$wl没有投稿，时长分布和发布热力为空；下方合集与代表作仍可参考历史数据。',
           ),
         ] else ...<Widget>[
-          const SizedBox(height: 14),
-          InfoPanel(
-            padding: const EdgeInsets.fromLTRB(16, 13, 16, 9),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                _BlockTitle(title: '时长分布', hint: '$wl投稿时长分档与播放中位'),
-                const SizedBox(height: 7),
-                const Row(
-                  children: <Widget>[
-                    SizedBox(
-                      width: 74,
-                      child: Text(
-                        '时长',
-                        style: TextStyle(
-                          fontSize: 9.5,
-                          color: AppColors.tertiary,
+          if (activeBuckets.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 14),
+            InfoPanel(
+              padding: const EdgeInsets.fromLTRB(16, 13, 16, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  _BlockTitle(title: '时长分布', hint: '$wl投稿时长分档与播放中位'),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      SizedBox(
+                        width: 112,
+                        height: 112,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: <Widget>[
+                            CustomPaint(
+                              key: const Key('duration_pie_chart'),
+                              size: const Size.square(112),
+                              painter: _DurationPiePainter(
+                                segments: <_PieSegment>[
+                                  for (final int i in activeBuckets)
+                                    _PieSegment(
+                                      count: stats.buckets[i].count,
+                                      color: _durationBucketColor(i),
+                                    ),
+                                ],
+                                trackColor: const Color(0xFFE9EDF1),
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.all(26),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      '$totalBucketCount',
+                                      style: const TextStyle(
+                                        fontSize: 23,
+                                        fontWeight: FontWeight.w800,
+                                        color: AppColors.ink,
+                                        height: 1.05,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  const Text(
+                                    '条投稿',
+                                    style: TextStyle(
+                                      fontSize: 9.5,
+                                      color: AppColors.muted,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        '投稿占比',
-                        style: TextStyle(
-                          fontSize: 9.5,
-                          color: AppColors.tertiary,
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            for (final int i in activeBuckets)
+                              _DurationLegendItem(
+                                bucket: stats.buckets[i],
+                                color: _durationBucketColor(i),
+                              ),
+                          ],
                         ),
                       ),
-                    ),
-                    SizedBox(
-                      width: 88,
-                      child: Text(
-                        '播放中位',
-                        textAlign: TextAlign.right,
-                        style: TextStyle(
-                          fontSize: 9.5,
-                          color: AppColors.tertiary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                for (final DurationBucket b in stats.buckets)
-                  _DurationBucketRow(
-                    bucket: b,
-                    fraction: maxBucket > 0 ? b.count / maxBucket : 0,
+                    ],
                   ),
-              ],
+                ],
+              ),
             ),
-          ),
+          ],
           if (stats.calendar.isNotEmpty) ...<Widget>[
             const SizedBox(height: 12),
             _buildCalendarPanel(wl, maxCal),
@@ -477,107 +515,166 @@ class MonthStatsSection extends StatelessWidget {
   }
 }
 
-class _DurationBucketRow extends StatelessWidget {
-  const _DurationBucketRow({required this.bucket, required this.fraction});
+const List<Color> _kDurationBucketColors = <Color>[
+  Color(0xFFF5C7D6),
+  Color(0xFFEFA5C0),
+  Color(0xFFE485AA),
+  Color(0xFFFB7299),
+  Color(0xFFC9426B),
+  Color(0xFF8E3A58),
+];
+
+Color _durationBucketColor(int index) =>
+    _kDurationBucketColors[index % _kDurationBucketColors.length];
+
+String _formatBucketPct(double pct) {
+  final double rounded = (pct * 10).round() / 10;
+  if ((rounded - rounded.roundToDouble()).abs() < 0.001) {
+    return '${rounded.round()}%';
+  }
+  return '${rounded.toStringAsFixed(1)}%';
+}
+
+class _DurationLegendItem extends StatelessWidget {
+  const _DurationLegendItem({required this.bucket, required this.color});
 
   final DurationBucket bucket;
-  final double fraction;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4.5),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          SizedBox(
-            width: 74,
-            child: Text(
-              bucket.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 10.5,
-                color: AppColors.muted,
-                fontWeight: FontWeight.w600,
-              ),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
             ),
           ),
+          const SizedBox(width: 7),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(100),
-                  child: Container(
-                    height: 6,
-                    color: const Color(0xFFE9EDF1),
-                    alignment: Alignment.centerLeft,
-                    child: FractionallySizedBox(
-                      widthFactor: fraction.clamp(0.0, 1.0),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: AppColors.pink,
-                          borderRadius: BorderRadius.circular(100),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        bucket.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          color: AppColors.muted,
+                          fontWeight: FontWeight.w600,
+                          height: 1.2,
                         ),
                       ),
                     ),
-                  ),
+                    const SizedBox(width: 4),
+                    Text(
+                      _formatBucketPct(bucket.pct),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppColors.ink,
+                        fontWeight: FontWeight.w700,
+                        height: 1.2,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 3),
+                const SizedBox(height: 2),
                 Text(
-                  bucket.count > 0
-                      ? '${bucket.count} 条 · ${bucket.pct.round()}%'
-                      : '0 条',
+                  '${bucket.count} 条 · 中位 ${fmtCount(bucket.medPlay)}'
+                  '${bucket.count < 3 ? ' · 样本少' : ''}',
                   maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontSize: 9.5,
                     color: AppColors.tertiary,
-                    height: 1.1,
+                    height: 1.2,
                   ),
                 ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          SizedBox(
-            width: 88,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerRight,
-                  child: Text(
-                    bucket.count > 0 ? '中位 ${fmtCount(bucket.medPlay)}' : '—',
-                    maxLines: 1,
-                    style: const TextStyle(
-                      fontSize: 10.5,
-                      color: AppColors.muted,
-                      fontWeight: FontWeight.w600,
-                      height: 1.1,
-                    ),
-                  ),
-                ),
-                if (bucket.count > 0 && bucket.count < 3) ...<Widget>[
-                  const SizedBox(height: 2),
-                  const Text(
-                    '样本少',
-                    style: TextStyle(
-                      fontSize: 9,
-                      color: AppColors.tertiary,
-                      height: 1.1,
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
         ],
       ),
     );
+  }
+}
+
+class _PieSegment {
+  const _PieSegment({required this.count, required this.color});
+
+  final int count;
+  final Color color;
+}
+
+class _DurationPiePainter extends CustomPainter {
+  const _DurationPiePainter({required this.segments, required this.trackColor});
+
+  final List<_PieSegment> segments;
+  final Color trackColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const double strokeWidth = 23;
+    final Offset center = Offset(size.width / 2, size.height / 2);
+    final double radius = (size.shortestSide - strokeWidth) / 2;
+    final Rect rect = Rect.fromCircle(center: center, radius: radius);
+    final Paint paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth;
+    final int total = segments.fold<int>(
+      0,
+      (int sum, _PieSegment segment) => sum + segment.count,
+    );
+    if (total <= 0) {
+      paint.color = trackColor;
+      canvas.drawOval(rect, paint);
+      return;
+    }
+    if (segments.length == 1) {
+      paint.color = segments.first.color;
+      canvas.drawOval(rect, paint);
+      return;
+    }
+    double start = -math.pi / 2;
+    for (final _PieSegment segment in segments) {
+      final double sweep = segment.count / total * 2 * math.pi;
+      final double gap = sweep > 0.09 ? 0.028 : 0;
+      paint.color = segment.color;
+      canvas.drawArc(
+        rect,
+        start + gap / 2,
+        math.max(0, sweep - gap),
+        false,
+        paint,
+      );
+      start += sweep;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DurationPiePainter oldDelegate) {
+    if (oldDelegate.trackColor != trackColor ||
+        oldDelegate.segments.length != segments.length) {
+      return true;
+    }
+    for (int i = 0; i < segments.length; i++) {
+      if (oldDelegate.segments[i].count != segments[i].count ||
+          oldDelegate.segments[i].color != segments[i].color) {
+        return true;
+      }
+    }
+    return false;
   }
 }
 
