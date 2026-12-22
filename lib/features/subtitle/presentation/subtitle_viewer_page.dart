@@ -7,24 +7,24 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/auth/auth_state.dart';
 import '../../../core/network/relay_client.dart';
 import '../../../core/platform/download_saver.dart';
+import '../../../core/storage/app_settings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
-import '../../auth/presentation/bilibili_login_page.dart';
 import '../../benchmark/domain/subtitle_analysis.dart';
 import '../../benchmark/presentation/widgets/bench_widgets.dart';
 import '../application/local_asr_task_manager.dart';
 import '../data/ai_summary_repository.dart';
 import '../data/audio_download_repository.dart';
 import '../data/subtitle_extract_repository.dart';
+import '../data/system_asr_repository.dart';
 import '../domain/ai_summary.dart';
-import '../domain/local_asr_cues.dart' show systemAsrTrackLan;
+import '../domain/local_asr_cues.dart';
 import '../domain/local_asr_progress.dart';
 import '../domain/subtitle_document.dart';
 import '../domain/subtitle_script.dart';
 import '../domain/subtitle_style_copy.dart';
 import '../domain/subtitle_word_cloud.dart';
 import 'audio_player_page.dart';
-import 'widgets/local_asr_sheet.dart';
 import 'widgets/word_cloud_view.dart';
 import '../../../core/widgets/cached_image.dart';
 
@@ -66,7 +66,13 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
   LocalAsrStage? _lastAsrStage;
   late final LocalAsrTaskManager _asrTasks;
   int _seenAsrOutcomeId = 0;
-  bool _localAsrSheetOpen = false;
+  int _loadSeq = 0;
+  bool _autoAsrPending = false;
+  String _autoAsrError = '';
+  LocalAsrEngine? _autoEngine;
+  SubtitleDocument? _autoFallbackDoc;
+  bool _waitingOtherTask = false;
+  bool _autoCheckInFlight = false;
 
   @override
   void initState() {
@@ -83,6 +89,64 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
     super.dispose();
   }
 
+  List<SubtitleTrackOption> _visibleTracks(SubtitleSource source) {
+    final List<SubtitleTrackOption> list = source.tracks
+        .where((SubtitleTrackOption t) => !t.lan.startsWith('local-'))
+        .toList();
+    list.sort(
+      (SubtitleTrackOption a, SubtitleTrackOption b) =>
+          a.preferenceRank.compareTo(b.preferenceRank),
+    );
+    return list;
+  }
+
+  String _displayTrackName(SubtitleTrackOption? track, [SubtitleDocument? doc]) {
+    final String lan = doc?.track.lan ?? track?.lan ?? '';
+    if (lan.startsWith('local-')) return '中文字幕';
+    final String name = (doc?.track.displayName ?? track?.displayName ?? '')
+        .trim();
+    return name.isEmpty ? '字幕' : name;
+  }
+
+  SubtitleSource _sourceWithLocalTrack(
+    SubtitleSource source,
+    SubtitleDocument doc,
+  ) {
+    final List<SubtitleTrackOption> tracks = List<SubtitleTrackOption>.of(
+      source.tracks,
+    );
+    if (!tracks.any((SubtitleTrackOption t) => t.lan == doc.track.lan)) {
+      tracks.add(doc.track);
+    }
+    return SubtitleSource(
+      bvid: source.bvid,
+      title: source.title,
+      owner: source.owner,
+      cover: source.cover,
+      play: source.play,
+      duration: source.duration,
+      cid: source.cid,
+      tracks: tracks,
+    );
+  }
+
+  SubtitleDocument? _cachedLocalDoc(
+    SubtitleExtractRepository repo,
+    String bvid,
+  ) {
+    final SubtitleDocument? sense = repo.loadCachedDocument(
+      bvid,
+      localAsrTrackLan,
+    );
+    if (sense != null && sense.cues.isNotEmpty) return sense;
+    final SubtitleDocument? system = repo.loadCachedDocument(
+      bvid,
+      systemAsrTrackLan,
+    );
+    if (system != null && system.cues.isNotEmpty) return system;
+    return null;
+  }
+
   void _onAsrTaskChanged() {
     final LocalAsrOutcome? outcome = _asrTasks.lastOutcome;
     if (outcome != null && outcome.id > _seenAsrOutcomeId) {
@@ -91,12 +155,9 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
         final SubtitleDocument? doc = outcome.doc;
         if (doc != null) {
           _applyLocalDocument(doc);
-          final String name = outcome.engine == LocalAsrEngine.system
-              ? '系统识别'
-              : '本地转写';
-          _toast('$name完成，共 ${doc.cues.length} 条字幕');
-        } else if (!_localAsrSheetOpen && (outcome.error ?? '').isNotEmpty) {
-          _toast(outcome.error!);
+          _toast('字幕已生成，共 ${doc.cues.length} 条');
+        } else if ((outcome.error ?? '').isNotEmpty) {
+          _handleAutoAsrFailure(outcome);
         }
       }
     }
@@ -112,39 +173,87 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
           unawaited(_refreshAudioCached());
         }
       }
-      if (mounted) setState(() {});
+      if (mounted) {
+        setState(() {
+          _autoAsrPending = true;
+          _autoAsrError = '';
+        });
+      }
     } else if (_lastAsrStage != null) {
       _lastAsrStage = null;
       unawaited(_refreshAudioCached());
       if (mounted) setState(() {});
+    }
+    if (active == null && _waitingOtherTask) {
+      _waitingOtherTask = false;
+      unawaited(_ensureAutoSubtitles());
+    }
+  }
+
+  void _handleAutoAsrFailure(LocalAsrOutcome outcome) {
+    final bool shouldRetrySenseVoice =
+        _autoEngine == LocalAsrEngine.system &&
+        outcome.engine == LocalAsrEngine.system &&
+        _source != null;
+    if (shouldRetrySenseVoice) {
+      _autoEngine = LocalAsrEngine.senseVoice;
+      if (mounted) {
+        setState(() {
+          _autoAsrPending = true;
+          _autoAsrError = '';
+        });
+      }
+      final bool started = _asrTasks.start(
+        source: _source!,
+        engine: LocalAsrEngine.senseVoice,
+      );
+      if (!started && mounted) {
+        setState(() {
+          _autoAsrPending = false;
+          _autoAsrError = (outcome.error ?? '字幕生成失败').trim();
+        });
+      }
+      return;
+    }
+    final SubtitleDocument? fallback = _autoFallbackDoc;
+    if (fallback != null && mounted) {
+      _applyFallbackDocument(fallback);
+      return;
+    }
+    if (mounted) {
+      setState(() {
+        _autoAsrPending = false;
+        _autoAsrError = (outcome.error ?? '字幕生成失败').trim();
+      });
     }
   }
 
   void _applyLocalDocument(SubtitleDocument localDoc) {
     final SubtitleSource? source = _source;
     if (source == null) return;
-    final List<SubtitleTrackOption> tracks = List<SubtitleTrackOption>.of(
-      source.tracks,
-    );
-    if (!tracks.any((SubtitleTrackOption t) => t.lan == localDoc.track.lan)) {
-      tracks.add(localDoc.track);
-    }
-    final SubtitleSource updated = SubtitleSource(
-      bvid: source.bvid,
-      title: source.title,
-      owner: source.owner,
-      cover: source.cover,
-      play: source.play,
-      duration: source.duration,
-      cid: source.cid,
-      tracks: tracks,
-    );
+    final SubtitleSource updated = _sourceWithLocalTrack(source, localDoc);
     setState(() {
       _source = updated;
       _selectedLan = localDoc.track.lan;
       _doc = localDoc;
       _docError = '';
-      _view = _SubtitleView.timeline;
+      _loadingDoc = false;
+      _autoAsrPending = false;
+      _autoAsrError = '';
+      _autoFallbackDoc = null;
+    });
+    _syncSummaryForTrack();
+  }
+
+  void _applyFallbackDocument(SubtitleDocument doc) {
+    setState(() {
+      _selectedLan = doc.track.lan;
+      _doc = doc;
+      _docError = '';
+      _loadingDoc = false;
+      _autoAsrPending = false;
+      _autoAsrError = '';
+      _autoFallbackDoc = null;
     });
     _syncSummaryForTrack();
   }
@@ -163,29 +272,18 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
     });
   }
 
-  Future<void> _login() async {
-    final bool ok = await showBilibiliLogin(context);
-    if (ok && mounted) await _load();
-  }
-
   Future<void> _load({bool force = false}) async {
     if (_loading) return;
-    final AuthState auth = ref.read(authProvider);
-    if (!auth.isLoggedIn) {
-      if (!mounted) return;
-      setState(() {
-        _source = null;
-        _doc = null;
-        _error = '';
-        _loading = false;
-        _loadingDoc = false;
-      });
-      return;
-    }
+    final int seq = ++_loadSeq;
     setState(() {
       _loading = true;
       _error = '';
       _docError = '';
+      _autoAsrError = '';
+      _autoAsrPending = false;
+      _autoFallbackDoc = null;
+      _autoEngine = null;
+      _waitingOtherTask = false;
     });
     final SubtitleExtractRepository repo = ref.read(
       subtitleExtractRepositoryProvider,
@@ -196,7 +294,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
     } catch (e) {
       source = repo.loadCachedSource(widget.bvid);
       if (source == null) {
-        if (!mounted) return;
+        if (!mounted || seq != _loadSeq) return;
         setState(() {
           _loading = false;
           _error = e is RelayException ? e.message : '$e';
@@ -204,94 +302,255 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
         return;
       }
     }
-    if (!mounted) return;
-    final SubtitleTrackOption? preferred = source.preferredTrack;
-    if (preferred == null) {
+    if (!mounted || seq != _loadSeq) return;
+    final List<SubtitleTrackOption> visible = _visibleTracks(source);
+    final SubtitleTrackOption? preferred = visible.isEmpty ? null : visible.first;
+
+    // 与网页端一致：按 CC/AI 字幕列表优先尝试完整字幕；没有完整 CC 时再由
+    // 本地识别无缝补全，页面只展示可用字幕，不暴露来源与“不全”提示。
+    SubtitleDocument? complete;
+    SubtitleDocument? partial;
+    SubtitleTrackOption? partialTrack;
+    for (final SubtitleTrackOption track in visible) {
+      final SubtitleDocument? cached = force
+          ? null
+          : repo.loadCachedDocument(widget.bvid, track.lan);
+      if (cached != null && cached.cues.isNotEmpty && !cached.isIncomplete) {
+        complete = cached;
+        break;
+      }
+      try {
+        final SubtitleDocument doc = await repo.fetchDocument(
+          source,
+          track,
+          force: true,
+        );
+        if (!mounted || seq != _loadSeq) return;
+        if (doc.cues.isNotEmpty && !doc.isIncomplete) {
+          complete = doc;
+          break;
+        }
+        if (doc.cues.isNotEmpty && partial == null) {
+          partial = doc;
+          partialTrack = track;
+        }
+      } catch (_) {
+        if (!mounted || seq != _loadSeq) return;
+        if (cached != null && cached.cues.isNotEmpty) {
+          if (!cached.isIncomplete) {
+            complete = cached;
+            break;
+          }
+          if (partial == null) {
+            partial = cached;
+            partialTrack = track;
+          }
+        }
+      }
+    }
+    if (!mounted || seq != _loadSeq) return;
+
+    if (complete != null) {
       setState(() {
         _source = source;
-        _selectedLan = '';
-        _doc = null;
+        _selectedLan = complete!.track.lan;
+        _doc = complete;
         _loading = false;
         _loadingDoc = false;
+        _docError = '';
+        _autoAsrPending = false;
+        _autoAsrError = '';
+        _autoFallbackDoc = null;
       });
-      unawaited(_refreshAudioCached());
       _syncSummaryForTrack();
+      unawaited(_refreshAudioCached());
       return;
     }
-    final SubtitleDocument? cached = force
-        ? null
-        : repo.loadCachedDocument(widget.bvid, preferred.lan);
+
+    final SubtitleDocument? local = _cachedLocalDoc(repo, widget.bvid);
+    if (local != null) {
+      final SubtitleSource updated = _sourceWithLocalTrack(source, local);
+      setState(() {
+        _source = updated;
+        _selectedLan = local.track.lan;
+        _doc = local;
+        _loading = false;
+        _loadingDoc = false;
+        _docError = '';
+        _autoAsrPending = false;
+        _autoAsrError = '';
+        _autoFallbackDoc = null;
+      });
+      _syncSummaryForTrack();
+      unawaited(_refreshAudioCached());
+      return;
+    }
+
     setState(() {
       _source = source;
-      _selectedLan = preferred.lan;
-      _doc = cached;
+      _selectedLan = partialTrack?.lan ?? preferred?.lan ?? '';
+      _doc = null;
       _loading = false;
       _loadingDoc = false;
+      _docError = '';
+      _autoFallbackDoc = partial;
+      _autoAsrPending = true;
+      _autoAsrError = '';
+      _autoEngine = null;
     });
     _syncSummaryForTrack();
     unawaited(_refreshAudioCached());
-    if (cached == null) {
-      await _loadDocument(preferred, source, force);
+    unawaited(_ensureAutoSubtitles());
+  }
+
+  Future<void> _ensureAutoSubtitles({bool retry = false}) async {
+    if (!mounted || _source == null) return;
+    if (_autoCheckInFlight) return;
+    _autoCheckInFlight = true;
+    try {
+      final SubtitleSource source = _source!;
+      final SubtitleDocument? current = _doc;
+      if (current != null &&
+          (current.track.lan.startsWith('local-') ||
+              !current.isIncomplete)) {
+        return;
+      }
+      if (retry) {
+        _autoAsrError = '';
+        _autoEngine = null;
+      }
+      final SubtitleExtractRepository repo = ref.read(
+        subtitleExtractRepositoryProvider,
+      );
+      final SubtitleDocument? local = _cachedLocalDoc(repo, widget.bvid);
+      if (local != null) {
+        if (mounted) _applyLocalDocument(local);
+        return;
+      }
+      final LocalAsrTaskSnapshot? active = _asrTasks.active;
+      if (active != null) {
+        if (mounted) setState(() => _autoAsrPending = true);
+        _waitingOtherTask = active.bvid != widget.bvid;
+        return;
+      }
+      _waitingOtherTask = false;
+      if (_autoAsrError.isNotEmpty) {
+        if (mounted) setState(() => _autoAsrPending = false);
+        return;
+      }
+      if (_autoEngine == null) {
+        LocalAsrEngine engine = LocalAsrEngine.senseVoice;
+        if (ref.read(preferredAsrEngineProvider) ==
+            PreferredAsrEngine.system) {
+          try {
+            if (await ref.read(systemAsrRepositoryProvider).isAvailable()) {
+              engine = LocalAsrEngine.system;
+            }
+          } catch (_) {
+            engine = LocalAsrEngine.senseVoice;
+          }
+        }
+        _autoEngine = engine;
+      }
+      if (!mounted) return;
+      final bool started = _asrTasks.start(
+        source: source,
+        engine: _autoEngine!,
+      );
+      if (!mounted) return;
+      setState(() => _autoAsrPending = true);
+      if (!started) _autoEngine = null;
+    } finally {
+      _autoCheckInFlight = false;
     }
   }
 
-  Future<void> _loadDocument(
-    SubtitleTrackOption track, [
-    SubtitleSource? source,
-    bool force = false,
-  ]) async {
-    final SubtitleSource? src = source ?? _source;
-    if (src == null) return;
+  void _retryAutoSubtitles() {
+    if (_source == null) return;
+    _autoEngine = null;
+    _waitingOtherTask = false;
     setState(() {
-      _loadingDoc = true;
+      _autoAsrError = '';
+      _autoAsrPending = true;
+      _doc = null;
       _docError = '';
     });
-    if (track.lan.startsWith('local-') && track.subtitleUrl.isEmpty) {
-      setState(() {
-        _loadingDoc = false;
-        _docError = '本地字幕缓存已失效，请重新使用「本地转字幕」';
-      });
-      return;
-    }
-    try {
-      final SubtitleDocument doc = await ref
-          .read(subtitleExtractRepositoryProvider)
-          .fetchDocument(src, track, force: force);
-      if (!mounted || _selectedLan != track.lan) return;
-      setState(() {
-        _doc = doc;
-        _loadingDoc = false;
-      });
-    } catch (e) {
-      if (!mounted || _selectedLan != track.lan) return;
-      setState(() {
-        _loadingDoc = false;
-        _docError = e is RelayException ? e.message : '$e';
-      });
-    }
+    unawaited(_ensureAutoSubtitles(retry: true));
   }
 
   Future<void> _selectTrack(SubtitleTrackOption track) async {
     if (_selectedLan == track.lan && (_doc != null || _loadingDoc)) return;
-    final SubtitleDocument? cached = ref
-        .read(subtitleExtractRepositoryProvider)
-        .loadCachedDocument(widget.bvid, track.lan);
+    final SubtitleSource? src = _source;
+    if (src == null) return;
+    final SubtitleExtractRepository repo = ref.read(
+      subtitleExtractRepositoryProvider,
+    );
+    final SubtitleDocument? cached = repo.loadCachedDocument(
+      widget.bvid,
+      track.lan,
+    );
+    if (cached != null && cached.cues.isNotEmpty && !cached.isIncomplete) {
+      setState(() {
+        _selectedLan = track.lan;
+        _doc = cached;
+        _docError = '';
+        _loadingDoc = false;
+        _autoAsrPending = false;
+        _autoAsrError = '';
+        _autoFallbackDoc = null;
+      });
+      _syncSummaryForTrack();
+      return;
+    }
     setState(() {
       _selectedLan = track.lan;
-      _doc = cached;
+      _doc = null;
       _docError = '';
-      _scriptCacheKey = '';
-      _scriptCache = null;
+      _loadingDoc = true;
+      _autoAsrPending = false;
+      _autoAsrError = '';
+      _autoFallbackDoc = null;
+      _autoEngine = null;
     });
     _syncSummaryForTrack();
-    if (cached == null) {
-      await _loadDocument(track);
+    try {
+      final SubtitleDocument doc = await repo.fetchDocument(
+        src,
+        track,
+        force: true,
+      );
+      if (!mounted || _selectedLan != track.lan) return;
+      if (doc.cues.isNotEmpty && !doc.isIncomplete) {
+        setState(() {
+          _doc = doc;
+          _loadingDoc = false;
+          _docError = '';
+        });
+        return;
+      }
+      setState(() {
+        _loadingDoc = false;
+        _autoFallbackDoc = doc.cues.isNotEmpty ? doc : null;
+      });
+    } catch (_) {
+      if (!mounted || _selectedLan != track.lan) return;
+      setState(() => _loadingDoc = false);
     }
+    final SubtitleDocument? local = _cachedLocalDoc(repo, widget.bvid);
+    if (local != null) {
+      _applyLocalDocument(local);
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _autoAsrPending = true);
+    await _ensureAutoSubtitles();
   }
 
   Future<void> _pickTrack() async {
     final SubtitleSource? source = _source;
-    if (source == null || source.tracks.length <= 1) return;
+    if (source == null) return;
+    final List<SubtitleTrackOption> tracks = _visibleTracks(source);
+    if (tracks.length <= 1) return;
     final SubtitleTrackOption? picked =
         await showModalBottomSheet<SubtitleTrackOption>(
           context: context,
@@ -304,6 +563,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
                 child: Column(
+                  key: const ValueKey<String>('subtitle-track-picker'),
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
@@ -327,44 +587,25 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    for (final SubtitleTrackOption t in source.tracks)
+                    for (final SubtitleTrackOption t in tracks)
                       InkWell(
                         onTap: () => Navigator.of(sheetContext).pop(t),
                         borderRadius: BorderRadius.circular(12),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
-                            vertical: 11,
+                            vertical: 12,
                             horizontal: 4,
                           ),
                           child: Row(
                             children: <Widget>[
                               Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    Text(
-                                      t.displayName,
-                                      style: const TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppColors.ink,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      t.lan == systemAsrTrackLan
-                                          ? '手机自带 ASR（实验）· 与 SenseVoice 对比'
-                                          : t.lan.startsWith('local-')
-                                          ? '本机 SenseVoice 离线识别'
-                                          : (t.isAi
-                                                ? 'AI 自动生成字幕'
-                                                : 'UP 主 / CC 提供的字幕 · ${t.lan}'),
-                                      style: const TextStyle(
-                                        fontSize: 10.5,
-                                        color: AppColors.tertiary,
-                                      ),
-                                    ),
-                                  ],
+                                child: Text(
+                                  _displayTrackName(t),
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.ink,
+                                  ),
                                 ),
                               ),
                               if (_selectedLan == t.lan)
@@ -428,11 +669,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
     }
     await Clipboard.setData(ClipboardData(text: doc.plainText));
     if (mounted) {
-      _toast(
-        doc.isIncomplete
-            ? '字幕可能不全，已复制当前 ${doc.cues.length} 条'
-            : '已复制字幕全文（${doc.cues.length} 条）',
-      );
+      _toast('已复制字幕全文（${doc.cues.length} 条）');
     }
   }
 
@@ -496,7 +733,9 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
       final String base = safeFilePart(
         doc.title.isEmpty ? widget.bvid : doc.title,
       );
-      final String trackName = safeFilePart(doc.track.shortName);
+      final String trackName = safeFilePart(
+        _displayTrackName(doc.track, doc),
+      );
       String content = doc.plainText;
       String suffix = '';
       if (!asSrt && _view == _SubtitleView.script) {
@@ -613,27 +852,6 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
     }
   }
 
-  Future<void> _openLocalAsr() async {
-    final SubtitleSource? source = _source;
-    if (source == null) return;
-    _localAsrSheetOpen = true;
-    try {
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        isDismissible: true,
-        enableDrag: true,
-        backgroundColor: Colors.white,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-        ),
-        builder: (BuildContext sheetContext) => LocalAsrSheet(source: source),
-      );
-    } finally {
-      _localAsrSheetOpen = false;
-    }
-  }
-
   void _toast(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -643,7 +861,6 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
 
   @override
   Widget build(BuildContext context) {
-    final AuthState auth = ref.watch(authProvider);
     ref.listen<AuthState>(authProvider, (AuthState? previous, AuthState next) {
       if ((previous?.cookieHeader ?? '') != next.cookieHeader) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _load());
@@ -655,37 +872,19 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
         leading: const BackButton(),
         title: const Text('字幕提取'),
         actions: <Widget>[
-          if (auth.isLoggedIn)
-            IconButton(
-              tooltip: '刷新',
-              onPressed: _loading ? null : () => _load(force: true),
-              icon: const Icon(
-                Icons.refresh_rounded,
-                size: 22,
-                color: AppColors.muted,
-              ),
+          IconButton(
+            tooltip: '刷新',
+            onPressed: _loading ? null : () => _load(force: true),
+            icon: const Icon(
+              Icons.refresh_rounded,
+              size: 22,
+              color: AppColors.muted,
             ),
+          ),
           const SizedBox(width: 4),
         ],
       ),
-      body: SafeArea(
-        top: false,
-        child: !auth.isLoggedIn ? _buildLoggedOut() : _buildBody(),
-      ),
-    );
-  }
-
-  Widget _buildLoggedOut() {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 40),
-      children: <Widget>[
-        NoticePanel(
-          icon: Icons.lock_outline_rounded,
-          text: 'B 站字幕列表与字幕内容仅在登录后可见。登录后可以直接在 App 内提取、查看并保存字幕，不用再打开浏览器。',
-          actionLabel: '登录 B 站',
-          onAction: _login,
-        ),
-      ],
+      body: SafeArea(top: false, child: _buildBody()),
     );
   }
 
@@ -717,6 +916,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
         ? source.title
         : (widget.initialTitle.isNotEmpty ? widget.initialTitle : widget.bvid);
     final SubtitleTrackOption? selectedTrack = _trackFor(source, _selectedLan);
+    final List<SubtitleTrackOption> visibleTracks = _visibleTracks(source);
     final LocalAsrTaskSnapshot? activeAsr = _asrTasks.active;
     final bool asrPreparing =
         activeAsr != null &&
@@ -797,13 +997,13 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
                     ),
                   ],
                 ),
-                if (source.tracks.isNotEmpty) ...<Widget>[
+                if (visibleTracks.isNotEmpty || _doc != null || selectedTrack != null) ...<Widget>[
                   const SizedBox(height: 10),
                   Row(
                     children: <Widget>[
                       Expanded(
                         child: GestureDetector(
-                          onTap: source.tracks.length > 1 ? _pickTrack : null,
+                          onTap: visibleTracks.length > 1 ? _pickTrack : null,
                           behavior: HitTestBehavior.opaque,
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -816,7 +1016,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
                               const SizedBox(width: 5),
                               Flexible(
                                 child: Text(
-                                  selectedTrack?.displayName ?? '字幕',
+                                  _displayTrackName(selectedTrack, _doc),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -826,7 +1026,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
                                   ),
                                 ),
                               ),
-                              if (source.tracks.length > 1) ...<Widget>[
+                              if (visibleTracks.length > 1) ...<Widget>[
                                 const SizedBox(width: 2),
                                 const Icon(
                                   Icons.expand_more_rounded,
@@ -840,17 +1040,10 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
                       ),
                       if (_doc != null)
                         Text(
-                          _doc!.isIncomplete
-                              ? '${_doc!.cues.length} 条 · 仅到 ${fmtSec(_doc!.coveredUntil)}'
-                              : '${_doc!.cues.length} 条 · ${fmtSec(_doc!.coveredUntil)}',
-                          style: TextStyle(
+                          '${_doc!.cues.length} 条 · ${fmtSec(_doc!.coveredUntil)}',
+                          style: const TextStyle(
                             fontSize: 10.5,
-                            fontWeight: _doc!.isIncomplete
-                                ? FontWeight.w700
-                                : FontWeight.normal,
-                            color: _doc!.isIncomplete
-                                ? const Color(0xFFB45309)
-                                : AppColors.tertiary,
+                            color: AppColors.tertiary,
                           ),
                         ),
                     ],
@@ -920,85 +1113,11 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 8),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _openLocalAsr,
-                  child: Row(
-                    children: <Widget>[
-                      const Icon(
-                        Icons.record_voice_over_outlined,
-                        size: 15,
-                        color: AppColors.muted,
-                      ),
-                      const SizedBox(width: 5),
-                      const Text(
-                        '本地转字幕',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.muted,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      const Expanded(
-                        child: Text(
-                          'SenseVoice / 系统识别 · 不改动 B 站字幕',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            color: AppColors.tertiary,
-                          ),
-                        ),
-                      ),
-                      AnimatedBuilder(
-                        animation: _asrTasks,
-                        builder: (BuildContext context, Widget? _) {
-                          final LocalAsrTaskSnapshot? task = _asrTasks.active;
-                          final bool mine =
-                              task != null && task.bvid == widget.bvid;
-                          if (mine) {
-                            final double? f = task.progress.fraction;
-                            final int pct = f == null
-                                ? -1
-                                : (f * 100).round().clamp(0, 100);
-                            return Text(
-                              pct >= 0
-                                  ? '${task.engine.shortLabel} $pct%'
-                                  : '${task.engine.shortLabel}中…',
-                              style: const TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.muted,
-                              ),
-                            );
-                          }
-                          return const Icon(
-                            Icons.chevron_right_rounded,
-                            size: 16,
-                            color: AppColors.tertiary,
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+                ],
             ),
           ),
         ),
-        if (_doc != null && _doc!.isIncomplete)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: _IncompleteSubtitleNotice(
-              doc: _doc!,
-              hasMultipleTracks: source.tracks.length > 1,
-            ),
-          ),
-        if (source.tracks.isEmpty)
-          Expanded(child: _buildNoSubtitle())
-        else ...<Widget>[
+        if (_doc != null) ...<Widget>[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
             child: Row(
@@ -1074,8 +1193,9 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
               ),
             ),
           ),
-          Expanded(child: _buildDocumentArea(selectedTrack)),
-        ],
+          Expanded(child: _buildDocumentArea()),
+        ] else
+          Expanded(child: _buildSubtitlePending(activeAsr)),
       ],
     );
   }
@@ -1087,15 +1207,127 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
     return null;
   }
 
-  Widget _buildNoSubtitle() {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 40),
-      children: const <Widget>[
-        NoticePanel(
-          icon: Icons.subtitles_off_outlined,
-          text: '该视频没有可用字幕。\nB 站只提供 UP 主开启的 CC 字幕或已生成的 AI 字幕，这个视频两者都没有。\n可以点上方「本地转字幕」，下载音频后在本机离线识别。',
+  String _pendingStageLabel(LocalAsrProgress? p) {
+    switch (p?.stage) {
+      case LocalAsrStage.downloadingModel:
+        if ((p?.detail ?? '').contains('校验')) return '正在校验字幕模型';
+        return '正在准备字幕模型';
+      case LocalAsrStage.preparingAudio:
+        return '正在准备音频';
+      case LocalAsrStage.decoding:
+        return '正在解码音频';
+      case LocalAsrStage.recognizing:
+        return '正在生成字幕';
+      case null:
+        return '正在生成字幕…';
+    }
+  }
+
+  Widget _buildSubtitlePending(LocalAsrTaskSnapshot? activeAsr) {
+    if (_loadingDoc) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2.2),
+            ),
+            SizedBox(height: 10),
+            Text(
+              '正在加载字幕…',
+              style: TextStyle(fontSize: 12, color: AppColors.muted),
+            ),
+          ],
         ),
-      ],
+      );
+    }
+    if (_autoAsrError.isNotEmpty) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 30),
+        children: <Widget>[
+          NoticePanel(
+            key: const ValueKey<String>('subtitle-generate-error'),
+            icon: Icons.subtitles_rounded,
+            text: '字幕生成失败：$_autoAsrError',
+            actionLabel: '重试',
+            onAction: _retryAutoSubtitles,
+            isError: true,
+          ),
+        ],
+      );
+    }
+    final bool mine = activeAsr != null && activeAsr.bvid == widget.bvid;
+    final LocalAsrProgress? p = mine ? activeAsr.progress : null;
+    final String stage = p == null && !_autoAsrPending
+        ? '正在准备字幕'
+        : _pendingStageLabel(p);
+    final String detail = (p?.detail ?? '').trim();
+    final double? fraction = p?.fraction;
+    final int? pct = fraction == null
+        ? null
+        : (fraction * 100).round().clamp(0, 100);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(32, 20, 32, 40),
+        child: Column(
+          key: const ValueKey<String>('subtitle-generating'),
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (fraction == null)
+              const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(strokeWidth: 2.4),
+              )
+            else
+              SizedBox(
+                width: 180,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(100),
+                  child: LinearProgressIndicator(
+                    value: fraction.clamp(0.0, 1.0),
+                    minHeight: 5,
+                    color: AppColors.pink,
+                    backgroundColor: AppColors.borderSoft,
+                  ),
+                ),
+              ),
+            const SizedBox(height: 14),
+            Text(
+              pct == null ? stage : '$stage $pct%',
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800,
+                color: AppColors.ink,
+              ),
+            ),
+            if (detail.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 6),
+              Text(
+                detail,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: AppColors.muted,
+                  height: 1.45,
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            const Text(
+              '正在生成字幕，可离开页面或切到后台，完成后会自动显示',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 10.5,
+                color: AppColors.tertiary,
+                height: 1.5,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1127,13 +1359,6 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
       key: const ValueKey<String>('subtitle-style'),
       padding: const EdgeInsets.fromLTRB(16, 2, 16, 40),
       children: <Widget>[
-        if (doc.isIncomplete) ...<Widget>[
-          _IncompleteSubtitleNotice(
-            doc: doc,
-            hasMultipleTracks: (_source?.tracks.length ?? 0) > 1,
-          ),
-          const SizedBox(height: 8),
-        ],
         InfoPanel(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1230,7 +1455,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
       ClipboardData(
         text: buildSubtitleStyleCopyText(
           agg: agg,
-          trackName: doc.track.displayName,
+          trackName: _displayTrackName(doc.track, doc),
         ),
       ),
     );
@@ -1260,13 +1485,6 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
       key: const ValueKey<String>('subtitle-word-cloud'),
       padding: const EdgeInsets.fromLTRB(16, 2, 16, 40),
       children: <Widget>[
-        if (doc.isIncomplete) ...<Widget>[
-          _IncompleteSubtitleNotice(
-            doc: doc,
-            hasMultipleTracks: (_source?.tracks.length ?? 0) > 1,
-          ),
-          const SizedBox(height: 8),
-        ],
         InfoPanel(
           padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
           child: Column(
@@ -1282,7 +1500,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
               ),
               const SizedBox(height: 4),
               Text(
-                '基于当前字幕轨「${doc.track.displayName}」的全部文案提取 · 字号越大出现次数越多',
+                '基于当前字幕的全部文案提取 · 字号越大出现次数越多',
                 style: const TextStyle(
                   fontSize: 10.5,
                   color: AppColors.tertiary,
@@ -1327,7 +1545,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
         ),
         const SizedBox(height: 10),
         const Text(
-          '* 词频基于当前字幕轨的全部字幕文本，已过滤常见虚词与口头禅；切换字幕语言后会自动重新计算。',
+          '* 词频基于当前字幕的全部字幕文本，已过滤常见虚词与口头禅；切换字幕语言后会自动重新计算。',
           style: TextStyle(
             fontSize: 10,
             color: AppColors.tertiary,
@@ -1341,7 +1559,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
   String _cloudLabel(String word) =>
       word.length > 6 ? '${word.substring(0, 6)}…' : word;
 
-  Widget _buildDocumentArea(SubtitleTrackOption? track) {
+  Widget _buildDocumentArea() {
     if (_loadingDoc) {
       return const Center(
         child: Column(
@@ -1354,7 +1572,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
             ),
             SizedBox(height: 10),
             Text(
-              '正在下载字幕…',
+              '正在加载字幕…',
               style: TextStyle(fontSize: 12, color: AppColors.muted),
             ),
           ],
@@ -1367,9 +1585,9 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
         children: <Widget>[
           NoticePanel(
             icon: Icons.error_outline_rounded,
-            text: '字幕下载失败：$_docError',
+            text: '字幕加载失败：$_docError',
             actionLabel: '重试',
-            onAction: track == null ? null : () => _loadDocument(track),
+            onAction: _load,
             isError: true,
           ),
         ],
@@ -1505,7 +1723,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
         children: const <Widget>[
           NoticePanel(
             icon: Icons.auto_awesome_outlined,
-            text: 'AI 总结目前只支持 B 站字幕轨。\n当前是本地转写字幕，可以在上方切换回 B 站字幕后再试，或使用「文稿模式」整理本地文稿。',
+            text: '当前字幕暂不支持 AI 总结。\n可以使用「文稿模式」查看整理后的全文。',
           ),
         ],
       );
@@ -1590,7 +1808,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  '把当前字幕轨「${doc.track.displayName}」交给 AI，生成一句话总结、核心要点、章节时间线和关键词。',
+                  '把当前字幕交给 AI，生成一句话总结、核心要点、章节时间线和关键词。',
                   style: const TextStyle(
                     fontSize: 11.5,
                     height: 1.55,
@@ -1620,7 +1838,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
                 ),
                 const SizedBox(height: 10),
                 const Text(
-                  '基于 B 站字幕生成，仅供参考；结果会缓存在本机，同一字幕轨重复查看不再消耗额度。',
+                  '基于当前字幕生成，仅供参考；结果会缓存在本机，同一字幕重复查看不再消耗额度。',
                   style: TextStyle(
                     fontSize: 10,
                     height: 1.5,
@@ -1641,7 +1859,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
           children: <Widget>[
             Expanded(
               child: Text(
-                '当前字幕轨：${doc.track.displayName}',
+                '当前字幕：${_displayTrackName(doc.track, doc)}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
@@ -2015,66 +2233,3 @@ class _VideoCover extends StatelessWidget {
   }
 }
 
-class _IncompleteSubtitleNotice extends StatelessWidget {
-  const _IncompleteSubtitleNotice({
-    required this.doc,
-    required this.hasMultipleTracks,
-  });
-
-  final SubtitleDocument doc;
-  final bool hasMultipleTracks;
-
-  @override
-  Widget build(BuildContext context) {
-    final int pct = (doc.coverageRatio * 100).round();
-    final String hint = hasMultipleTracks
-        ? '可能是 B 站该字幕轨只生成了前段或串台，建议切换字幕轨、点刷新重试，或用上方「本地转字幕」从音频重新识别。'
-        : '可能是 B 站只生成了前段字幕或字幕串台，建议点刷新重试，或用上方「本地转字幕」从音频重新识别。';
-    return Container(
-      padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFF8E8),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          const Padding(
-            padding: EdgeInsets.only(top: 1),
-            child: Icon(
-              Icons.warning_amber_rounded,
-              size: 16,
-              color: Color(0xFFB45309),
-            ),
-          ),
-          const SizedBox(width: 7),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Text(
-                  '字幕可能不全',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFFB45309),
-                    height: 1.3,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '仅覆盖至 ${fmtSec(doc.coveredUntil)}，视频总长 ${fmtSec(doc.duration)}（约 $pct%）。$hint',
-                  style: const TextStyle(
-                    fontSize: 10.5,
-                    color: Color(0xFF8A5A17),
-                    height: 1.45,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}

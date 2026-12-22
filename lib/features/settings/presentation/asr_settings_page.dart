@@ -8,7 +8,7 @@ import '../../subtitle/data/local_asr_repository.dart'
 import '../../subtitle/data/system_asr_repository.dart';
 
 /// ASR 设置页：展示 Android 版本、系统语音服务可用性与可选引擎，
-/// 并选择「本地转字幕」默认使用的引擎。
+/// 并选择自动生成字幕时优先使用的引擎。
 class AsrSettingsPage extends ConsumerStatefulWidget {
   const AsrSettingsPage({super.key});
 
@@ -90,7 +90,7 @@ class _AsrSettingsPageState extends ConsumerState<AsrSettingsPage> {
         physics: const BouncingScrollPhysics(),
         children: <Widget>[
           const Text(
-            '选择「本地转字幕」默认使用的识别引擎。系统 ASR 是否可用取决于手机 Android 版本与系统语音服务；修改后立即生效。',
+            '选择自动生成字幕时优先使用的识别引擎。系统 ASR 是否可用取决于手机 Android 版本与系统语音服务；修改后立即生效。',
             style: TextStyle(
               fontSize: 12,
               color: AppColors.muted,

@@ -86,7 +86,7 @@ SubtitleSource _source(SubtitleTrackOption track) => SubtitleSource(
   owner: '蓝飘飘fly',
   cover: '',
   play: 72000,
-  duration: 228,
+  duration: 12,
   cid: _cid,
   tracks: <SubtitleTrackOption>[track],
 );
@@ -96,7 +96,7 @@ SubtitleDocument _doc(SubtitleTrackOption track) => SubtitleDocument(
   title: '平行时空：第一章，前传',
   owner: '蓝飘飘fly',
   cover: '',
-  duration: 228,
+  duration: 12,
   track: track,
   cues: const <SubtitleCue>[
     SubtitleCue(from: 0, to: 0.5, content: '嗯'),
@@ -234,7 +234,7 @@ void main() {
     expect(find.text('生成 AI 总结'), findsNothing);
   });
 
-  testWidgets('本地转写字幕轨会提示 AI 总结仅支持 B 站字幕轨', (WidgetTester tester) async {
+  testWidgets('字幕轨不支持 AI 总结时展示中性提示', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3.0;
     addTearDown(tester.view.reset);
@@ -259,7 +259,9 @@ void main() {
       find.byKey(const ValueKey<String>('subtitle-ai-summary-local')),
       findsOneWidget,
     );
-    expect(find.textContaining('AI 总结目前只支持 B 站字幕轨'), findsOneWidget);
+    expect(find.textContaining('可以使用「文稿模式」查看整理后的全文'), findsOneWidget);
+    expect(find.textContaining('本地转写'), findsNothing);
+    expect(find.textContaining('B 站字幕轨'), findsNothing);
     expect(find.text('生成 AI 总结'), findsNothing);
     expect(relay.calls, isEmpty);
   });

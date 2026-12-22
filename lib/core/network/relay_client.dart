@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../auth/auth_state.dart';
 import '../config/app_config.dart';
+import 'wbi_signer.dart';
 
 class RelayException implements Exception {
   const RelayException(this.code, this.message);
@@ -40,6 +41,8 @@ class RelayClient {
   final Dio _dio;
   final bool _usingCustomDio;
   final String cookieHeader;
+  WbiKeys? _wbiKeys;
+  DateTime _wbiKeysAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   void _ensureRelayConfigured() {
     if (!_usingCustomDio && !AppConfig.hasRelay) {
@@ -93,6 +96,50 @@ class RelayClient {
     } on DioException catch (e) {
       _mapDioError(e);
     }
+  }
+
+  /// 与网页端一致的 WBI 签名请求：先从 nav 取 wbi_img 并缓存 6 小时，
+  /// 再对参数签名后经中继透传。
+  Future<Map<String, dynamic>> getWbiRaw(
+    String path, {
+    Map<String, dynamic>? query,
+    bool auth = true,
+    Duration? timeout,
+  }) async {
+    final WbiKeys keys = await _ensureWbiKeys();
+    final String signed = WbiSigner.signedQuery(
+      query ?? const <String, dynamic>{},
+      imgKey: keys.imgKey,
+      subKey: keys.subKey,
+    );
+    return getRaw(
+      'api',
+      path,
+      rawQuery: signed,
+      auth: auth,
+      timeout: timeout,
+    );
+  }
+
+  Future<WbiKeys> _ensureWbiKeys() async {
+    final DateTime now = DateTime.now();
+    if (_wbiKeys != null &&
+        now.difference(_wbiKeysAt) < const Duration(hours: 6)) {
+      return _wbiKeys!;
+    }
+    final Map<String, dynamic> nav = await getRaw(
+      'api',
+      'x/web-interface/nav',
+      auth: true,
+      timeout: const Duration(seconds: 12),
+    );
+    final WbiKeys? parsed = WbiSigner.keysFromNav(nav);
+    if (parsed == null) {
+      throw const RelayException(-1, '获取字幕接口签名密钥失败');
+    }
+    _wbiKeys = parsed;
+    _wbiKeysAt = now;
+    return parsed;
   }
 
   /// 二进制代理（如 B 站弹幕分段 protobuf），返回原始字节。

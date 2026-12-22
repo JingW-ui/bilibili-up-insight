@@ -99,13 +99,46 @@ class SubtitleExtractRepository {
     await _trimMap(metaCacheKey, meta, _maxCachedMeta);
   }
 
+  static const Map<String, String> _playerDmParams = <String, String>{
+    'dm_img_list': '[]',
+    'dm_img_str': 'V2ViR0wgMS4wIChPcGVuR0wgRVMgMi4wIENocm9taXVtKQ',
+    'dm_cover_img_str':
+        'QU5HTEUgKE5WSURJQSwgTlZJRElBIEdlRm9yY2UgUlRYIDQwNjAgTGFwdG9wIEdQVSAoMHgwMDAwMjhFMCkgRGlyZWN0M0QxMSB2c181XzAgcHNfNV8wLCBEM0QxMSlHb29nbGUgSW5jLiAoTlZJRElBKQ',
+    'dm_img_inter': '{"ds":[],"wh":[5231,6067,75],"of":[475,950,475]}',
+  };
+
+  /// 优先使用与网页端一致的 WBI 签名接口，签名密钥获取失败时回退旧路径。
+  Future<Map<String, dynamic>> _signedGetRaw(
+    String path,
+    String fallbackPath,
+    Map<String, dynamic> query, {
+    bool auth = true,
+    Duration timeout = const Duration(seconds: 12),
+  }) async {
+    try {
+      return await _client.getWbiRaw(
+        path,
+        query: query,
+        auth: auth,
+        timeout: timeout,
+      );
+    } catch (_) {
+      return _client.getRaw(
+        'api',
+        fallbackPath,
+        query: query,
+        auth: auth,
+        timeout: timeout,
+      );
+    }
+  }
+
   Future<SubtitleSource> fetchSource(String bvid) async {
-    final Map<String, dynamic> view = await _client.getRaw(
-      'api',
+    final Map<String, dynamic> view = await _signedGetRaw(
+      'x/web-interface/wbi/view',
       'x/web-interface/view',
-      query: <String, dynamic>{'bvid': bvid},
-      auth: false,
-      timeout: const Duration(seconds: 12),
+      <String, dynamic>{'bvid': bvid},
+      auth: true,
     );
     final int viewCode = (view['code'] as num?)?.toInt() ?? -1;
     if (viewCode != 0 || view['data'] is! Map) {
@@ -126,48 +159,59 @@ class SubtitleExtractRepository {
       data['stat'] as Map? ?? const <String, dynamic>{},
     );
 
-    final Map<String, dynamic> pv = await _client.getRaw(
-      'api',
-      'x/player/v2',
-      query: <String, dynamic>{'bvid': bvid, 'cid': cid},
-      timeout: const Duration(seconds: 12),
-    );
-    final int pvCode = (pv['code'] as num?)?.toInt() ?? -1;
-    if (pvCode != 0) {
-      throw RelayException(pvCode, '字幕列表失败：${pv['message'] ?? 'code $pvCode'}');
-    }
-    final Map<String, dynamic> pvData = Map<String, dynamic>.from(
-      pv['data'] as Map? ?? const <String, dynamic>{},
-    );
-    final Map<String, dynamic> subtitle = Map<String, dynamic>.from(
-      pv['subtitle'] ?? pvData['subtitle'] ?? const <String, dynamic>{},
-    );
-    final List<dynamic> subs =
-        (subtitle['subtitles'] as List<dynamic>?) ?? const <dynamic>[];
-    final List<SubtitleTrackOption> tracks = <SubtitleTrackOption>[];
-    final Set<String> seenLan = <String>{};
-    for (final dynamic raw in subs) {
-      if (raw is! Map) continue;
-      final String lan = '${raw['lan'] ?? ''}'.trim();
-      String url = '${raw['subtitle_url'] ?? ''}'.trim();
-      if (url.startsWith('//')) url = 'https:$url';
-      if (url.isEmpty || !seenLan.add(lan)) continue;
-      final bool isAi =
-          lan.startsWith('ai-') ||
-          (raw['type'] as num?)?.toInt() == 1 ||
-          (raw['ai_type'] as num?)?.toInt() == 1;
-      tracks.add(
-        SubtitleTrackOption(
-          lan: lan,
-          lanDoc: '${raw['lan_doc'] ?? ''}'.trim(),
-          isAi: isAi,
-          subtitleUrl: url,
-        ),
+    List<SubtitleTrackOption> tracks = <SubtitleTrackOption>[];
+    try {
+      final Map<String, dynamic> pv = await _signedGetRaw(
+        'x/player/wbi/v2',
+        'x/player/v2',
+        <String, dynamic>{
+          'bvid': bvid,
+          'cid': cid,
+          ..._playerDmParams,
+        },
       );
+      final int pvCode = (pv['code'] as num?)?.toInt() ?? -1;
+      if (pvCode == 0) {
+        final Map<String, dynamic> pvData = Map<String, dynamic>.from(
+          pv['data'] as Map? ?? const <String, dynamic>{},
+        );
+        final Map<String, dynamic> subtitle = Map<String, dynamic>.from(
+          pv['subtitle'] ??
+              pvData['subtitle'] ??
+              const <String, dynamic>{},
+        );
+        final List<dynamic> subs =
+            (subtitle['subtitles'] as List<dynamic>?) ?? const <dynamic>[];
+        final Set<String> seenLan = <String>{};
+        for (final dynamic raw in subs) {
+          if (raw is! Map) continue;
+          final String lan = '${raw['lan'] ?? ''}'.trim();
+          String url = '${raw['subtitle_url'] ?? ''}'.trim();
+          if (url.startsWith('//')) url = 'https:$url';
+          if (url.isEmpty || !seenLan.add(lan)) continue;
+          final bool isAi =
+              lan.startsWith('ai-') ||
+              (raw['type'] as num?)?.toInt() == 1 ||
+              (raw['ai_type'] as num?)?.toInt() == 1;
+          tracks.add(
+            SubtitleTrackOption(
+              lan: lan,
+              lanDoc: '${raw['lan_doc'] ?? ''}'.trim(),
+              isAi: isAi,
+              subtitleUrl: url,
+            ),
+          );
+        }
+      }
+    } catch (_) {
+      // 字幕列表失败不阻塞页面：没有可用 CC 时由页面自动生成字幕。
     }
-    // 保留本机已经生成过的本地转写字幕轨，刷新视频信息后仍能直接切换查看。
+    // 保留本机已经生成过的本地转写字幕轨（页面不会展示来源，只用于缓存读取）。
     final SubtitleSource? cached = loadCachedSource(bvid);
     if (cached != null) {
+      final Set<String> seenLan = tracks
+          .map((SubtitleTrackOption t) => t.lan)
+          .toSet();
       for (final SubtitleTrackOption t in cached.tracks) {
         if (!t.lan.startsWith('local-')) continue;
         if (seenLan.contains(t.lan)) continue;

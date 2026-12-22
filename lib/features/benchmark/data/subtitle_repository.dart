@@ -25,8 +25,36 @@ class SubtitleRepository {
   static const int cacheMax = 400;
   static const String _cacheKey = 'bili_sub_cache_v1';
   static const List<int> _riskCodes = <int>[-412, -352, -799, -403];
+  static const Map<String, String> _playerDmParams = <String, String>{
+    'dm_img_list': '[]',
+    'dm_img_str': 'V2ViR0wgMS4wIChPcGVuR0wgRVMgMi4wIENocm9taXVtKQ',
+    'dm_cover_img_str':
+        'QU5HTEUgKE5WSURJQSwgTlZJRElBIEdlRm9yY2UgUlRYIDQwNjAgTGFwdG9wIEdQVSAoMHgwMDAwMjhFMCkgRGlyZWN0M0QxMSB2c181XzAgcHNfNV8wLCBEM0QxMSlHb29nbGUgSW5jLiAoTlZJRElBKQ',
+    'dm_img_inter': '{"ds":[],"wh":[5231,6067,75],"of":[475,950,475]}',
+  };
 
   String _analysisKey(String mid) => 'bili_bench_sub_analysis_v1_$mid';
+
+  Future<Map<String, dynamic>> _signedGetRaw(
+    String path,
+    String fallbackPath,
+    Map<String, dynamic> query,
+  ) async {
+    try {
+      return await _client.getWbiRaw(
+        path,
+        query: query,
+        timeout: const Duration(seconds: 12),
+      );
+    } catch (_) {
+      return _client.getRaw(
+        'api',
+        fallbackPath,
+        query: query,
+        timeout: const Duration(seconds: 12),
+      );
+    }
+  }
 
   Map<String, dynamic> _loadCache() {
     final String? raw = _prefs.getString(_cacheKey);
@@ -139,10 +167,10 @@ class SubtitleRepository {
         play: v.play,
       );
       try {
-        final Map<String, dynamic> view = await _client.getRaw(
-          'api',
+        final Map<String, dynamic> view = await _signedGetRaw(
+          'x/web-interface/wbi/view',
           'x/web-interface/view',
-          query: <String, dynamic>{'bvid': v.bvid},
+          <String, dynamic>{'bvid': v.bvid},
         );
         final int viewCode = (view['code'] as num?)?.toInt() ?? -1;
         if (viewCode != 0 || view['data'] is! Map) {
@@ -163,10 +191,14 @@ class SubtitleRepository {
         final int cid = (d['cid'] as num?)?.toInt() ?? 0;
         if (cid <= 0) throw const RelayException(-1, '视频 cid 为空');
 
-        final Map<String, dynamic> pv = await _client.getRaw(
-          'api',
+        final Map<String, dynamic> pv = await _signedGetRaw(
+          'x/player/wbi/v2',
           'x/player/v2',
-          query: <String, dynamic>{'bvid': v.bvid, 'cid': cid},
+          <String, dynamic>{
+            'bvid': v.bvid,
+            'cid': cid,
+            ..._playerDmParams,
+          },
         );
         final int pvCode = (pv['code'] as num?)?.toInt() ?? -1;
         if (pvCode != 0) {
