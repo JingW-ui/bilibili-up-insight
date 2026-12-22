@@ -60,6 +60,7 @@ class SubtitleSource {
     required this.bvid,
     required this.title,
     required this.owner,
+    this.ownerMid = '',
     required this.cover,
     this.play = 0,
     required this.duration,
@@ -70,6 +71,7 @@ class SubtitleSource {
   final String bvid;
   final String title;
   final String owner;
+  final String ownerMid;
   final String cover;
   final int play;
   final int duration;
@@ -90,6 +92,7 @@ class SubtitleSource {
     'bvid': bvid,
     'title': title,
     'owner': owner,
+    'ownerMid': ownerMid,
     'cover': cover,
     'play': play,
     'duration': duration,
@@ -101,6 +104,7 @@ class SubtitleSource {
     bvid: '${j['bvid'] ?? ''}',
     title: '${j['title'] ?? ''}',
     owner: '${j['owner'] ?? ''}',
+    ownerMid: '${j['ownerMid'] ?? ''}',
     cover: '${j['cover'] ?? ''}',
     play: (j['play'] as num?)?.toInt() ?? 0,
     duration: (j['duration'] as num?)?.toInt() ?? 0,

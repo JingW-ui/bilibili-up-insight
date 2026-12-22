@@ -142,6 +142,7 @@ void main() {
       bvid: 'BV1xx411c7mD',
       title: '测试视频',
       owner: 'UP',
+      ownerMid: '946974',
       cover: 'https://example.com/cover.jpg',
       play: 98765,
       duration: 62,
@@ -151,5 +152,6 @@ void main() {
     final SubtitleSource restored = SubtitleSource.fromJson(source.toJson());
     expect(restored.cover, source.cover);
     expect(restored.play, 98765);
+    expect(restored.ownerMid, '946974');
   });
 }

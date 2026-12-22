@@ -224,6 +224,9 @@ class SubtitleExtractRepository {
       bvid: bvid,
       title: '${data['title'] ?? ''}'.trim(),
       owner: '${owner['name'] ?? ''}'.trim(),
+      ownerMid: '${owner['mid'] ?? ''}'.trim() == '0'
+          ? ''
+          : '${owner['mid'] ?? ''}'.trim(),
       cover: picUrl(data['pic']),
       play: (stat['view'] as num?)?.toInt() ?? 0,
       duration: (data['duration'] as num?)?.toInt() ?? 0,
@@ -256,6 +259,7 @@ class SubtitleExtractRepository {
         bvid: source.bvid,
         title: source.title,
         owner: source.owner,
+        ownerMid: source.ownerMid,
         cover: source.cover,
         play: source.play,
         duration: source.duration,

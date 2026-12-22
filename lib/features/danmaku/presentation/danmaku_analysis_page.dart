@@ -13,6 +13,7 @@ import '../../subtitle/presentation/widgets/word_cloud_view.dart';
 import '../data/danmaku_repository.dart';
 import '../domain/danmaku_document.dart';
 import '../../../core/widgets/cached_image.dart';
+import '../../../core/widgets/up_analysis_link.dart';
 
 class DanmakuAnalysisPage extends ConsumerStatefulWidget {
   const DanmakuAnalysisPage({
@@ -574,15 +575,25 @@ class _DanmakuVideoCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 4),
-                if (data.owner.isNotEmpty)
-                  Text(
-                    data.owner,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 10.5,
-                      color: AppColors.muted,
-                    ),
+                if (data.owner.isNotEmpty || data.ownerMid.isNotEmpty)
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          data.owner,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            color: AppColors.muted,
+                          ),
+                        ),
+                      ),
+                      if (data.ownerMid.isNotEmpty) ...<Widget>[
+                        const SizedBox(width: 4),
+                        UpAnalysisLink(mid: data.ownerMid, name: data.owner),
+                      ],
+                    ],
                   ),
                 const SizedBox(height: 5),
                 Text(

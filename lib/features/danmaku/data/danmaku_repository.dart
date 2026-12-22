@@ -139,6 +139,9 @@ class DanmakuRepository {
       cid: cid,
       title: '${data['title'] ?? ''}'.trim(),
       owner: '${owner['name'] ?? ''}'.trim(),
+      ownerMid: '${owner['mid'] ?? ''}'.trim() == '0'
+          ? ''
+          : '${owner['mid'] ?? ''}'.trim(),
       cover: picUrl(data['pic']),
       play: (stat['view'] as num?)?.toInt() ?? 0,
       duration: durationSec,

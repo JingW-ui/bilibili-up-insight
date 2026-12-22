@@ -39,7 +39,7 @@ class RecentVideosSection extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         SizedBox(
-          height: 150,
+          height: 168,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
@@ -152,6 +152,38 @@ class _RecentVideoCard extends StatelessWidget {
                       height: 1.35,
                     ),
                   ),
+                ),
+                const SizedBox(height: 3),
+                Row(
+                  children: <Widget>[
+                    const Icon(
+                      Icons.play_arrow_rounded,
+                      size: 12,
+                      color: AppColors.ink,
+                    ),
+                    const SizedBox(width: 1),
+                    Text(
+                      '${video.play > 0 ? fmtCount(video.play) : '—'} 播放',
+                      style: const TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        '弹 ${fmtCount(video.danmaku)} · 评 ${fmtCount(video.comment)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(
+                          fontSize: 9,
+                          color: AppColors.tertiary,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

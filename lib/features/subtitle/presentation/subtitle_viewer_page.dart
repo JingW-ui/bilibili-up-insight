@@ -27,6 +27,7 @@ import '../domain/subtitle_word_cloud.dart';
 import 'audio_player_page.dart';
 import 'widgets/word_cloud_view.dart';
 import '../../../core/widgets/cached_image.dart';
+import '../../../core/widgets/up_analysis_link.dart';
 
 enum _SubtitleView { timeline, script, plain, summary, style, wordCloud }
 
@@ -122,6 +123,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
       bvid: source.bvid,
       title: source.title,
       owner: source.owner,
+      ownerMid: source.ownerMid,
       cover: source.cover,
       play: source.play,
       duration: source.duration,
@@ -976,16 +978,30 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
                               height: 1.35,
                             ),
                           ),
-                          if (source.owner.isNotEmpty) ...<Widget>[
+                          if (source.owner.isNotEmpty ||
+                              source.ownerMid.isNotEmpty) ...<Widget>[
                             const SizedBox(height: 3),
-                            Text(
-                              source.owner,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 10.5,
-                                color: AppColors.muted,
-                              ),
+                            Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: Text(
+                                    source.owner,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 10.5,
+                                      color: AppColors.muted,
+                                    ),
+                                  ),
+                                ),
+                                if (source.ownerMid.isNotEmpty) ...<Widget>[
+                                  const SizedBox(width: 4),
+                                  UpAnalysisLink(
+                                    mid: source.ownerMid,
+                                    name: source.owner,
+                                  ),
+                                ],
+                              ],
                             ),
                           ],
                           const SizedBox(height: 3),

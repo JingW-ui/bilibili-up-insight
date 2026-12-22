@@ -111,6 +111,7 @@ class DanmakuVideoData {
     required this.cid,
     required this.title,
     required this.owner,
+    this.ownerMid = '',
     required this.cover,
     required this.play,
     required this.duration,
@@ -124,6 +125,7 @@ class DanmakuVideoData {
   final int cid;
   final String title;
   final String owner;
+  final String ownerMid;
   final String cover;
   final int play;
   final int duration;
