@@ -62,7 +62,9 @@
 - 生成独立的「本地语音识别」字幕轨，不覆盖 B 站原字幕
 - 支持时间轴 / 纯文本 / 风格分析 / 词云与 SRT / TXT 导出
 - 转写在后台任务中运行，可关闭弹层继续浏览，不阻塞页面交互
+- 音频按 `bvid + cid` 缓存到应用私有目录，重复转写不重复拉取 CDN
 - Android 13+ 额外提供「系统语音识别（实验）」轨，单独保存为「系统字幕」轨，便于与 SenseVoice 对比
+- 「设置 → ASR 设置」展示当前 Android 版本、系统语音服务可用性与可选引擎，并可选择默认 ASR 引擎
 
 ### 弹幕分析
 
@@ -165,9 +167,23 @@ flutter run \
 
 ### 3. 构建 APK
 
+`sherpa_onnx` 原生库包含 4 个 ABI；普通 universal APK 会把所有 ABI 一起打进去，约 130+ MB。推荐用 `--split-per-abi` 按 ABI 拆分，现代安卓手机使用生成的 `app-arm64-v8a-release.apk` 即可：
+
 ```bash
-flutter build apk --release --dart-define-from-file=config.local.json
+flutter build apk --release --split-per-abi --dart-define-from-file=config.local.json
 ```
+
+当前版本实测产物：
+
+| APK | 大小 | 用途 |
+|---|---:|---|
+| `app-arm64-v8a-release.apk` | 约 49 MB | 现代安卓手机（推荐） |
+| `app-armeabi-v7a-release.apk` | 约 38 MB | 旧 32 位设备 |
+| `app-x86_64-release.apk` | 约 54 MB | x86_64 模拟器 / 特殊设备 |
+
+> 注意：`--target-platform android-arm64` 并不会过滤 `sherpa_onnx` 插件 AAR 里的其他 ABI 原生库，需要减小体积请使用 `--split-per-abi`。
+
+首次使用 SenseVoice 本地转写时，App 会按需下载约 228 MB 的 int8 模型到应用私有目录（带断点续传与 SHA-256 校验），该模型不打进 APK。
 
 ## 部署自己的中继
 

@@ -19,6 +19,7 @@ class AudioDownloadRepository {
     this._client, {
     Dio? dio,
     Future<Directory> Function()? tempDirProvider,
+    Future<Directory> Function()? cacheDirProvider,
   }) : _dio =
            dio ??
            Dio(
@@ -27,11 +28,14 @@ class AudioDownloadRepository {
                receiveTimeout: const Duration(minutes: 10),
              ),
            ),
-       _tempDirProvider = tempDirProvider ?? getTemporaryDirectory;
+       _tempDirProvider = tempDirProvider ?? getTemporaryDirectory,
+       _cacheDirProvider = cacheDirProvider ?? _defaultAudioCacheDir;
 
   final RelayClient _client;
   final Dio _dio;
   final Future<Directory> Function() _tempDirProvider;
+  final Future<Directory> Function() _cacheDirProvider;
+  final Map<String, Future<String>> _cacheInflight = <String, Future<String>>{};
 
   static const String desktopUserAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -104,13 +108,83 @@ class AudioDownloadRepository {
     }
     final String tempPath =
         '${tempDir.path}/bili_audio_${DateTime.now().microsecondsSinceEpoch}.m4a';
+    await _downloadTrackTo(track, tempPath, onProgress: onProgress);
+    return tempPath;
+  }
 
+  /// 按 `bvid + cid` 缓存音频到应用私有目录，供多次转写/后续播放复用。
+  ///
+  /// 已存在完整缓存时直接返回，不再请求 playurl 或 CDN；并发调用同一个视频
+  /// 会共享同一个下载 Future，避免音频下载与 ASR 同时各下一份。
+  Future<String> ensureAudioCached({
+    required String bvid,
+    required int cid,
+    void Function(int received, int total)? onProgress,
+  }) async {
+    final String key = '${safeFilePart(bvid)}_$cid';
+    final Future<String>? running = _cacheInflight[key];
+    if (running != null) return running;
+    final Future<String> future = _ensureAudioCached(
+      key: key,
+      bvid: bvid,
+      cid: cid,
+      onProgress: onProgress,
+    );
+    _cacheInflight[key] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_cacheInflight[key], future)) {
+        _cacheInflight.remove(key);
+      }
+    }
+  }
+
+  Future<String> _ensureAudioCached({
+    required String key,
+    required String bvid,
+    required int cid,
+    void Function(int received, int total)? onProgress,
+  }) async {
+    final Directory dir = await _cacheDirProvider();
+    if (!await dir.exists()) await dir.create(recursive: true);
+    final String cachePath = '${dir.path}/$key.m4a';
+    final File cacheFile = File(cachePath);
+    if (await cacheFile.exists() && await cacheFile.length() > 1024) {
+      return cachePath;
+    }
+    if (await cacheFile.exists()) {
+      await deleteCachedAudio(cachePath);
+    }
+
+    final AudioTrack track = await fetchAudioTrack(bvid: bvid, cid: cid);
+    final String partPath = '$cachePath.part';
+    await deleteCachedAudio(partPath);
+    try {
+      await _downloadTrackTo(track, partPath, onProgress: onProgress);
+      final File partFile = File(partPath);
+      if (!await partFile.exists() || await partFile.length() <= 1024) {
+        throw const RelayException(-1, '下载到的音频内容为空');
+      }
+      await partFile.rename(cachePath);
+      return cachePath;
+    } catch (_) {
+      await deleteCachedAudio(partPath);
+      rethrow;
+    }
+  }
+
+  Future<void> _downloadTrackTo(
+    AudioTrack track,
+    String targetPath, {
+    void Function(int received, int total)? onProgress,
+  }) async {
     Object? lastError;
     for (final String url in track.candidateUrls) {
       try {
         await _dio.download(
           url,
-          tempPath,
+          targetPath,
           onReceiveProgress: onProgress,
           deleteOnError: true,
           options: Options(
@@ -123,17 +197,17 @@ class AudioDownloadRepository {
             receiveTimeout: const Duration(minutes: 10),
           ),
         );
-        final File tempFile = File(tempPath);
-        if (!await tempFile.exists() || await tempFile.length() <= 0) {
+        final File targetFile = File(targetPath);
+        if (!await targetFile.exists() || await targetFile.length() <= 0) {
           throw const RelayException(-1, '下载到的音频内容为空');
         }
-        return tempPath;
+        return;
       } on DioException catch (e) {
         lastError = e;
       } catch (e) {
         lastError = e;
       }
-      await deleteCachedAudio(tempPath);
+      await deleteCachedAudio(targetPath);
     }
     throw RelayException(-1, _describeError(lastError));
   }
@@ -168,3 +242,8 @@ class AudioDownloadRepository {
 final audioDownloadRepositoryProvider = Provider<AudioDownloadRepository>(
   (Ref ref) => AudioDownloadRepository(ref.watch(relayClientProvider)),
 );
+
+Future<Directory> _defaultAudioCacheDir() async {
+  final Directory support = await getApplicationSupportDirectory();
+  return Directory('${support.path}/audio_cache');
+}

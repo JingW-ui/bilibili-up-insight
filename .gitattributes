@@ -1,0 +1,12 @@
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.onnx binary
+*.so binary
+*.jar binary
+*.apk binary
+*.aab binary
+*.m4a binary
+assets/models/tokens.txt text eol=lf

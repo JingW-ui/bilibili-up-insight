@@ -50,7 +50,7 @@ class LocalAsrRepository {
         const LocalAsrProgress(stage: LocalAsrStage.preparingAudio),
       );
       try {
-        audioPath = await _audioRepository.downloadAudioToCache(
+        audioPath = await _audioRepository.ensureAudioCached(
           bvid: source.bvid,
           cid: source.cid,
           onProgress: (int received, int total) {
@@ -125,7 +125,7 @@ class LocalAsrRepository {
         cues: cues,
       );
     } finally {
-      if (audioPath != null) await _audioRepository.deleteCachedAudio(audioPath);
+      // 音频保留在应用私有缓存中，后续转写/试听可直接复用；这里只清理 PCM。
       if (pcmPath != null) {
         try {
           final File f = File(pcmPath);
@@ -162,13 +162,15 @@ class LocalAsrRepository {
         final double fraction = total > 0
             ? (sample / total).clamp(0.0, 1.0).toDouble()
             : 0;
+        final int segments = (msg['segments'] as num?)?.toInt() ?? 0;
         onProgress(
           LocalAsrProgress(
             stage: LocalAsrStage.recognizing,
             fraction: fraction,
             detail:
                 '${_formatClock(sample / localAsrSampleRate)} / '
-                '${_formatClock(total / localAsrSampleRate)}',
+                '${_formatClock(total / localAsrSampleRate)}'
+                '${segments > 0 ? ' · 已识别 $segments 段' : ''}',
           ),
         );
       } else if (type == 'done') {

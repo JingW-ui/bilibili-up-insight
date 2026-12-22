@@ -16,6 +16,66 @@ import 'local_asr_model_repository.dart';
 import 'local_asr_repository.dart' show localAsrModelRepositoryProvider;
 import 'local_asr_worker.dart';
 
+/// 系统 ASR 设备诊断信息，用于设置页展示 Android 版本与不可用原因。
+class SystemAsrDiagnostics {
+  const SystemAsrDiagnostics({
+    required this.isAndroid,
+    required this.sdkInt,
+    required this.androidVersion,
+    required this.android13Plus,
+    required this.onDeviceAvailable,
+    required this.serviceAvailable,
+  });
+
+  const SystemAsrDiagnostics.unsupportedPlatform()
+    : isAndroid = false,
+      sdkInt = 0,
+      androidVersion = '',
+      android13Plus = false,
+      onDeviceAvailable = false,
+      serviceAvailable = false;
+
+  final bool isAndroid;
+  final int sdkInt;
+  final String androidVersion;
+  final bool android13Plus;
+  final bool onDeviceAvailable;
+  final bool serviceAvailable;
+
+  bool get available =>
+      isAndroid && android13Plus && (onDeviceAvailable || serviceAvailable);
+
+  String get androidLabel {
+    if (!isAndroid) return '非 Android 设备';
+    final String version = androidVersion.trim();
+    if (version.isEmpty) {
+      return sdkInt > 0 ? 'API $sdkInt' : '未知';
+    }
+    return sdkInt > 0
+        ? 'Android $version（API $sdkInt）'
+        : 'Android $version';
+  }
+
+  String get availabilityLabel {
+    if (!isAndroid) return '仅支持 Android';
+    if (!android13Plus) return '不可用：需要 Android 13 及以上';
+    if (onDeviceAvailable) return '可用 · 设备端离线识别';
+    if (serviceAvailable) return '可用 · 系统语音服务（可能依赖语言包或网络）';
+    return '不可用：未检测到系统语音识别服务';
+  }
+
+  String get unavailableReason {
+    if (!isAndroid) return '系统语音识别仅支持 Android 设备。';
+    if (!android13Plus) {
+      return '当前为 $androidLabel，系统语音识别需要 Android 13（API 33）及以上。';
+    }
+    if (!onDeviceAvailable && !serviceAvailable) {
+      return '当前为 $androidLabel，但没有检测到可用的系统语音识别服务。部分国内 ROM 未内置或未启用系统语音服务，无法使用实验性的系统 ASR；可尝试在系统设置中启用语音服务/离线语言包后重新检测。';
+    }
+    return '';
+  }
+}
+
 /// 系统语音识别（实验轨）：Android 13+ 的 `SpeechRecognizer`。
 ///
 /// 复用本地转字幕的音频下载、MediaCodec 解码与 Silero VAD；区别只是把每个
@@ -53,6 +113,41 @@ class SystemAsrRepository {
     }
   }
 
+  /// 读取 Android 版本与系统语音识别服务状态，供设置页展示。
+  Future<SystemAsrDiagnostics> diagnostics() async {
+    if (!Platform.isAndroid) {
+      return const SystemAsrDiagnostics.unsupportedPlatform();
+    }
+    try {
+      final dynamic raw = await _channel.invokeMethod<dynamic>(
+        'asrDiagnostics',
+      );
+      if (raw is Map) {
+        return SystemAsrDiagnostics(
+          isAndroid: true,
+          sdkInt: (raw['sdkInt'] as num?)?.toInt() ?? 0,
+          androidVersion: '${raw['androidVersion'] ?? ''}',
+          android13Plus: raw['android13Plus'] == true,
+          onDeviceAvailable: raw['onDeviceAvailable'] == true,
+          serviceAvailable: raw['serviceAvailable'] == true,
+        );
+      }
+    } on MissingPluginException {
+      // 回退到旧的布尔接口。
+    } on PlatformException {
+      // 回退到旧的布尔接口。
+    }
+    final bool ok = await isAvailable();
+    return SystemAsrDiagnostics(
+      isAndroid: true,
+      sdkInt: 0,
+      androidVersion: '',
+      android13Plus: ok,
+      onDeviceAvailable: ok,
+      serviceAvailable: false,
+    );
+  }
+
   Future<SubtitleDocument> transcribe({
     required SubtitleSource source,
     required void Function(LocalAsrProgress progress) onProgress,
@@ -69,7 +164,7 @@ class SystemAsrRepository {
     try {
       onProgress(const LocalAsrProgress(stage: LocalAsrStage.preparingAudio));
       try {
-        audioPath = await _audioRepository.downloadAudioToCache(
+        audioPath = await _audioRepository.ensureAudioCached(
           bvid: source.bvid,
           cid: source.cid,
           onProgress: (int received, int total) {
@@ -214,8 +309,7 @@ class SystemAsrRepository {
         cues: cues,
       );
     } finally {
-      if (audioPath != null)
-        await _audioRepository.deleteCachedAudio(audioPath);
+      // 音频保留在应用私有缓存中，后续转写/试听可直接复用；这里只清理 PCM。
       if (pcmPath != null) {
         try {
           final File f = File(pcmPath);

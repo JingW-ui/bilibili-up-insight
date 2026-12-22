@@ -158,6 +158,83 @@ void main() {
     expect(await tempDir.list().toList(), isEmpty);
   });
 
+  test('ensureAudioCached 命中缓存后不重复请求 playurl 与 CDN', () async {
+    final _FakeAudioAdapter adapter = _FakeAudioAdapter();
+    final Dio dio = Dio(BaseOptions(baseUrl: 'https://relay.test'));
+    dio.httpClientAdapter = adapter;
+
+    final Directory tempDir = await Directory.systemTemp.createTemp(
+      'bili_audio_cache_tmp_',
+    );
+    final Directory cacheDir = await Directory.systemTemp.createTemp(
+      'bili_audio_cache_',
+    );
+    addTearDown(() async {
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      if (await cacheDir.exists()) await cacheDir.delete(recursive: true);
+    });
+
+    final AudioDownloadRepository repo = AudioDownloadRepository(
+      RelayClient(dio: dio),
+      dio: dio,
+      tempDirProvider: () async => tempDir,
+      cacheDirProvider: () async => cacheDir,
+    );
+
+    final String first = await repo.ensureAudioCached(
+      bvid: 'BV1GJ411x7h7',
+      cid: 137649199,
+    );
+    expect(File(first).existsSync(), isTrue);
+    expect(await File(first).length(), 2048);
+    expect(adapter.audioRequests, <String>[
+      'https://cdn.test/forbidden.m4s',
+      'https://cdn.test/ok.m4s',
+    ]);
+
+    final String second = await repo.ensureAudioCached(
+      bvid: 'BV1GJ411x7h7',
+      cid: 137649199,
+    );
+    expect(second, first);
+    expect(adapter.audioRequests, hasLength(2));
+  });
+
+  test('ensureAudioCached 全部节点 403 时清理半成品缓存', () async {
+    final _FakeAudioAdapter adapter = _FakeAudioAdapter(allForbidden: true);
+    final Dio dio = Dio(BaseOptions(baseUrl: 'https://relay.test'));
+    dio.httpClientAdapter = adapter;
+
+    final Directory tempDir = await Directory.systemTemp.createTemp(
+      'bili_audio_cache_err_tmp_',
+    );
+    final Directory cacheDir = await Directory.systemTemp.createTemp(
+      'bili_audio_cache_err_',
+    );
+    addTearDown(() async {
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      if (await cacheDir.exists()) await cacheDir.delete(recursive: true);
+    });
+    final AudioDownloadRepository repo = AudioDownloadRepository(
+      RelayClient(dio: dio),
+      dio: dio,
+      tempDirProvider: () async => tempDir,
+      cacheDirProvider: () async => cacheDir,
+    );
+
+    await expectLater(
+      repo.ensureAudioCached(bvid: 'BV1GJ411x7h7', cid: 137649199),
+      throwsA(
+        isA<RelayException>().having(
+          (RelayException e) => e.message,
+          'message',
+          contains('403'),
+        ),
+      ),
+    );
+    expect(await cacheDir.list().toList(), isEmpty);
+  });
+
   test('全部节点 403 时返回明确错误并清理临时文件', () async {
     final _FakeAudioAdapter adapter = _FakeAudioAdapter(allForbidden: true);
     final Dio dio = Dio(BaseOptions(baseUrl: 'https://relay.test'));

@@ -2,7 +2,7 @@ class AppConfig {
   const AppConfig._();
 
   static const String appName = 'UP主解析';
-  static const String version = '1.9.19';
+  static const String version = '1.9.20';
 
   /// B 站接口所需的 WBI 签名、Cookie 与风控由自建中继处理。
   /// 开源仓库不内置公共中继地址，请在启动或构建时通过

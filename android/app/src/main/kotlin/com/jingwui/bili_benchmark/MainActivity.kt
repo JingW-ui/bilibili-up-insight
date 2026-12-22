@@ -88,6 +88,9 @@ class MainActivity : FlutterActivity() {
                     "systemAsrAvailable" -> {
                         result.success(isSystemAsrAvailable())
                     }
+                    "asrDiagnostics" -> {
+                        result.success(systemAsrDiagnostics())
+                    }
                     "systemAsrSegment" -> {
                         val pcmPath = call.argument<String>("pcmPath").orEmpty()
                         val startSample = call.argument<Number>("startSample")?.toLong() ?: 0L
@@ -326,13 +329,35 @@ class MainActivity : FlutterActivity() {
 
     /** Android 13+ 是否存在可用的系统语音识别服务（离线或在线）。 */
     private fun isSystemAsrAvailable(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
-        return try {
-            SpeechRecognizer.isOnDeviceRecognitionAvailable(applicationContext) ||
-                SpeechRecognizer.isRecognitionAvailable(applicationContext)
-        } catch (_: Exception) {
-            false
+        return systemAsrDiagnostics()["available"] as? Boolean ?: false
+    }
+
+    /** 供设置页展示的系统 ASR 诊断信息：Android 版本、离线/系统服务可用性。 */
+    private fun systemAsrDiagnostics(): Map<String, Any> {
+        val sdk = Build.VERSION.SDK_INT
+        val android13Plus = sdk >= Build.VERSION_CODES.TIRAMISU
+        var onDevice = false
+        var service = false
+        if (android13Plus) {
+            try {
+                onDevice = SpeechRecognizer.isOnDeviceRecognitionAvailable(applicationContext)
+            } catch (_: Exception) {
+                onDevice = false
+            }
+            try {
+                service = SpeechRecognizer.isRecognitionAvailable(applicationContext)
+            } catch (_: Exception) {
+                service = false
+            }
         }
+        return mapOf(
+            "sdkInt" to sdk,
+            "androidVersion" to (Build.VERSION.RELEASE ?: ""),
+            "android13Plus" to android13Plus,
+            "onDeviceAvailable" to onDevice,
+            "serviceAvailable" to service,
+            "available" to (android13Plus && (onDevice || service)),
+        )
     }
 
     /**

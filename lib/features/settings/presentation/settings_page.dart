@@ -601,6 +601,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ],
             ),
             const SizedBox(height: 22),
+            const _GroupLabel('语音识别'),
+            const SizedBox(height: 8),
+            _SettingsGroup(
+              children: <Widget>[
+                _SettingRow(
+                  icon: Icons.record_voice_over_outlined,
+                  title: 'ASR 设置',
+                  subtitle: '默认识别引擎 · 查看 Android 版本与系统 ASR 可用性',
+                  trailing: const Icon(
+                    Icons.chevron_right_rounded,
+                    size: 19,
+                    color: AppColors.tertiary,
+                  ),
+                  onTap: () => context.push('/settings/asr'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 22),
             const _GroupLabel('更多'),
             const SizedBox(height: 8),
             _SettingsGroup(

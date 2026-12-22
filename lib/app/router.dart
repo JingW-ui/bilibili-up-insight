@@ -8,6 +8,7 @@ import '../features/danmaku/presentation/danmaku_analysis_page.dart';
 import '../features/favorites/presentation/favorites_folder_page.dart';
 import '../features/favorites/presentation/favorites_page.dart';
 import '../features/featured/presentation/featured_page.dart';
+import '../features/settings/presentation/asr_settings_page.dart';
 import '../features/settings/presentation/settings_page.dart';
 import '../features/subtitle/presentation/subtitle_viewer_page.dart';
 import '../shell/home_shell.dart';
@@ -37,6 +38,11 @@ GoRouter createAppRouter() {
                 const SettingsPage(),
           ),
         ],
+      ),
+      GoRoute(
+        path: '/settings/asr',
+        builder: (BuildContext context, GoRouterState state) =>
+            const AsrSettingsPage(),
       ),
       GoRoute(
         path: '/favorites',

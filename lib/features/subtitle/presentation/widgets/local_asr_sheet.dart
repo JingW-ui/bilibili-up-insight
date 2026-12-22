@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/storage/app_settings.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../application/local_asr_task_manager.dart';
 import '../../data/local_asr_model_repository.dart';
@@ -192,7 +193,13 @@ class _LocalAsrSheetState extends ConsumerState<LocalAsrSheet> {
           } else if (_error.isNotEmpty) {
             body = _buildError();
           } else {
-            body = _buildIntro();
+            final PreferredAsrEngine preferred = ref.watch(
+              preferredAsrEngineProvider,
+            );
+            body = _buildIntro(
+              preferSystem:
+                  preferred == PreferredAsrEngine.system && _systemAvailable,
+            );
           }
           return Padding(
             padding: EdgeInsets.fromLTRB(20, 10, 20, 18 + bottomInset),
@@ -247,7 +254,25 @@ class _LocalAsrSheetState extends ConsumerState<LocalAsrSheet> {
     );
   }
 
-  Widget _buildIntro() {
+  Widget _buildIntro({required bool preferSystem}) {
+    final Widget primaryInfo = preferSystem
+        ? _engineInfoCard(
+            icon: Icons.phone_android_rounded,
+            title: '系统语音识别（实验）',
+            subtitle: '手机自带 ASR · 无需下载模型 · 逐段识别',
+          )
+        : _engineInfoCard(
+            icon: Icons.memory_rounded,
+            title: 'SenseVoice Small 语音模型',
+            subtitle: '约 228 MB · 内置 Silero VAD · 首次下载后离线使用',
+          );
+    final String primaryNote = preferSystem
+        ? '系统识别由手机自带语音服务逐段处理，是否可用取决于机型与离线语言包；结果单独保存为「系统字幕」轨。'
+        : '模型来自 FunASR SenseVoice，遵循 FunASR Model License 1.1；音频只在本机解码与识别，不上传服务器。';
+    final String primaryButtonLabel = preferSystem
+        ? '开始系统识别'
+        : (_ready ? '开始本地转写' : '下载模型并本地转写（228 MB）');
+
     return Column(
       key: const ValueKey<String>('local-asr-intro'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -266,47 +291,11 @@ class _LocalAsrSheetState extends ConsumerState<LocalAsrSheet> {
           style: TextStyle(fontSize: 11.5, color: AppColors.muted, height: 1.6),
         ),
         const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
-          decoration: BoxDecoration(
-            color: AppColors.surfaceSoft,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: const Row(
-            children: <Widget>[
-              Icon(Icons.memory_rounded, size: 18, color: AppColors.muted),
-              SizedBox(width: 9),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      'SenseVoice Small 语音模型',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.ink,
-                      ),
-                    ),
-                    SizedBox(height: 2),
-                    Text(
-                      '约 228 MB · 内置 Silero VAD · 首次下载后离线使用',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: AppColors.tertiary,
-                        height: 1.4,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
+        primaryInfo,
         const SizedBox(height: 8),
-        const Text(
-          '模型来自 FunASR SenseVoice，遵循 FunASR Model License 1.1；音频只在本机解码与识别，不上传服务器。',
-          style: TextStyle(
+        Text(
+          primaryNote,
+          style: const TextStyle(
             fontSize: 10,
             color: AppColors.tertiary,
             height: 1.5,
@@ -316,7 +305,11 @@ class _LocalAsrSheetState extends ConsumerState<LocalAsrSheet> {
         SizedBox(
           height: 44,
           child: FilledButton(
-            onPressed: () => _start(LocalAsrEngine.senseVoice),
+            onPressed: () => _start(
+              preferSystem
+                  ? LocalAsrEngine.system
+                  : LocalAsrEngine.senseVoice,
+            ),
             style: FilledButton.styleFrom(
               backgroundColor: AppColors.pink,
               foregroundColor: Colors.white,
@@ -327,63 +320,29 @@ class _LocalAsrSheetState extends ConsumerState<LocalAsrSheet> {
                 fontWeight: FontWeight.w700,
               ),
             ),
-            child: Text(_ready ? '开始本地转写' : '下载模型并本地转写（228 MB）'),
+            child: Text(primaryButtonLabel),
           ),
         ),
-        if (_systemAvailable) ...<Widget>[
-          const SizedBox(height: 10),
-          GestureDetector(
+        if (preferSystem)
+          _secondaryEngineCard(
+            key: const ValueKey<String>('local-asr-sensevoice-entry'),
+            icon: Icons.memory_rounded,
+            title: 'SenseVoice Small 语音模型',
+            subtitle: _ready
+                ? '模型已下载 · 点击改用内置模型离线识别'
+                : '约 228 MB · 点击下载模型并改用内置模型',
+            onTap: () => _start(LocalAsrEngine.senseVoice),
+          )
+        else if (_systemAvailable)
+          _secondaryEngineCard(
             key: const ValueKey<String>('local-asr-system-entry'),
-            behavior: HitTestBehavior.opaque,
+            icon: Icons.phone_android_rounded,
+            title: '系统语音识别（实验）',
+            subtitle:
+                '用手机自带 ASR 再识别一遍，单独保存为「系统字幕」轨，方便和 SenseVoice 对比；无需下载 228 MB 模型。',
             onTap: () => _start(LocalAsrEngine.system),
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-              decoration: BoxDecoration(
-                color: AppColors.surfaceSoft,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: const Row(
-                children: <Widget>[
-                  Icon(
-                    Icons.phone_android_rounded,
-                    size: 18,
-                    color: AppColors.muted,
-                  ),
-                  SizedBox(width: 9),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          '系统语音识别（实验）',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.ink,
-                          ),
-                        ),
-                        SizedBox(height: 2),
-                        Text(
-                          '用手机自带 ASR 再识别一遍，单独保存为「系统字幕」轨，方便和 SenseVoice 对比；无需下载 228 MB 模型。',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            color: AppColors.tertiary,
-                            height: 1.4,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  SizedBox(width: 6),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    size: 18,
-                    color: AppColors.tertiary,
-                  ),
-                ],
-              ),
-            ),
           ),
+        if (_systemAvailable && !preferSystem) ...<Widget>[
           const SizedBox(height: 6),
           const Text(
             '系统轨仅支持 Android 13+ 且手机装有系统语音识别服务；缺离线语言包的机型会提示不可用。同一时间只运行一个转写任务。',
@@ -409,6 +368,110 @@ class _LocalAsrSheetState extends ConsumerState<LocalAsrSheet> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _engineInfoCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+  }) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceSoft,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(icon, size: 18, color: AppColors.muted),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    color: AppColors.tertiary,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _secondaryEngineCard({
+    Key? key,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: GestureDetector(
+        key: key,
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+          decoration: BoxDecoration(
+            color: AppColors.surfaceSoft,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: <Widget>[
+              Icon(icon, size: 18, color: AppColors.muted),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        color: AppColors.tertiary,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              const Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: AppColors.tertiary,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
