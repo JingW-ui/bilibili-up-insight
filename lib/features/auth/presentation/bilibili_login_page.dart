@@ -190,32 +190,6 @@ class _BilibiliLoginPageState extends ConsumerState<BilibiliLoginPage> {
       ),
       body: Column(
         children: <Widget>[
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 7),
-            color: AppColors.surfaceSoft,
-            child: const Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                Icon(
-                  Icons.lock_outline_rounded,
-                  size: 13,
-                  color: AppColors.tertiary,
-                ),
-                SizedBox(width: 5),
-                Flexible(
-                  child: Text(
-                    'B 站官方登录页 · 登录完成后自动返回，凭证仅保存在本机',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      color: AppColors.muted,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
           if (_loadingPage)
             const LinearProgressIndicator(
               minHeight: 2,

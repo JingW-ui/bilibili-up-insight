@@ -326,18 +326,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
                                 color: AppColors.muted,
                               ),
                             ),
-                            if (_query.trim().isEmpty &&
-                                _tab == _LibraryTab.favorites) ...<Widget>[
-                              const SizedBox(height: 4),
-                              const Text(
-                                '在播放页点一下心形，喜欢的内容会出现在这里。',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: AppColors.tertiary,
-                                ),
-                              ),
                             ],
-                          ],
                         ),
                       )
                     else
@@ -416,16 +405,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
               ),
           ],
         ),
-        const SizedBox(height: 6),
-        const Text(
-          '分析过的视频会自动收进这里，喜欢与播放记录只保存在本机。',
-          style: TextStyle(
-            fontSize: 11.5,
-            color: AppColors.muted,
-            height: 1.45,
-          ),
-        ),
-      ],
+        ],
     );
   }
 
@@ -545,21 +525,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
               fontWeight: FontWeight.w800,
               color: AppColors.ink,
             ),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            '去解析一个 UP 主，或在字幕页缓存音频，\n听过的视频就会自动出现在这里。',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 12,
-              color: AppColors.muted,
-              height: 1.55,
-            ),
-          ),
-          const SizedBox(height: 14),
-          const Text(
-            '也支持在数据包页把已缓存的音频直接加入播放。',
-            style: TextStyle(fontSize: 10.5, color: AppColors.tertiary),
           ),
         ],
       ),

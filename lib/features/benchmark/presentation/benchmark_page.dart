@@ -635,17 +635,6 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
                           _analysis!.agg.hasSubVideos > 0,
                       onTap: _generatePack,
                     ),
-                    const SizedBox(height: 22),
-                    const Center(
-                      child: Text(
-                        'Flutter Android · 实时资料 / 30 天画像 / 合集 / 字幕分析 / AI 数据包',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          color: AppColors.tertiary,
-                        ),
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -1103,15 +1092,6 @@ class _AiPackageCallout extends StatelessWidget {
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 7),
-          const Text(
-            '把账号画像、合集结构、爆款样本与字幕节奏整理成 Markdown，直接复制给 AI 做风格借鉴。',
-            style: TextStyle(
-              fontSize: 12,
-              color: AppColors.muted,
-              height: 1.55,
-            ),
           ),
           if (hasSubtitle) ...<Widget>[
             const SizedBox(height: 6),

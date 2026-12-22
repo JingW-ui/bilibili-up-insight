@@ -401,21 +401,7 @@ class _CategoryPageState extends State<_CategoryPage>
             }, childCount: widget.list.length),
           ),
         ),
-        const SliverToBoxAdapter(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(14, 18, 14, 28),
-            child: Text(
-              '数据快照：2026-12 · 头像、粉丝、获赞与徽章为离线快照，登录后总播放实时读取 · 左右滑动可切换分类',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 9.5,
-                color: AppColors.tertiary,
-                height: 1.45,
-              ),
-            ),
-          ),
-        ),
-      ],
+        ],
     );
   }
 }
@@ -1418,7 +1404,7 @@ class _UserAvatar extends StatelessWidget {
   }
 }
 
-class _CategoryTabs extends StatelessWidget {
+class _CategoryTabs extends StatefulWidget {
   const _CategoryTabs({
     required this.tags,
     required this.active,
@@ -1430,18 +1416,67 @@ class _CategoryTabs extends StatelessWidget {
   final ValueChanged<String> onTap;
 
   @override
+  State<_CategoryTabs> createState() => _CategoryTabsState();
+}
+
+class _CategoryTabsState extends State<_CategoryTabs> {
+  final ScrollController _scrollController = ScrollController();
+  final Map<String, GlobalKey> _tagKeys = <String, GlobalKey>{};
+
+  @override
+  void didUpdateWidget(covariant _CategoryTabs oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active ||
+        oldWidget.tags.length != widget.tags.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _revealTag(widget.active);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _revealTag(String tag) {
+    if (!mounted) return;
+    final BuildContext? tagContext = _tagKeys[tag]?.currentContext;
+    if (tagContext == null) return;
+    Scrollable.ensureVisible(
+      tagContext,
+      alignment: 0.5,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _handleTap(String tag) {
+    widget.onTap(tag);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _revealTag(tag));
+  }
+
+  @override
   Widget build(BuildContext context) {
+    _tagKeys.removeWhere(
+      (String tag, GlobalKey key) => !widget.tags.contains(tag),
+    );
     return SingleChildScrollView(
+      key: const ValueKey<String>('featured-category-tabs'),
+      controller: _scrollController,
+      physics: const BouncingScrollPhysics(),
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       child: Row(
         children: <Widget>[
-          for (final String tag in tags)
+          for (final String tag in widget.tags)
             Material(
+              key: _tagKeys.putIfAbsent(tag, () => GlobalKey()),
               color: Colors.transparent,
               child: InkWell(
                 borderRadius: BorderRadius.circular(8),
-                onTap: () => onTap(tag),
+                onTap: () => _handleTap(tag),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 5),
                   child: Column(
@@ -1451,10 +1486,10 @@ class _CategoryTabs extends StatelessWidget {
                         tag,
                         style: TextStyle(
                           fontSize: 13.2,
-                          fontWeight: tag == active
+                          fontWeight: tag == widget.active
                               ? FontWeight.w800
                               : FontWeight.w500,
-                          color: tag == active
+                          color: tag == widget.active
                               ? AppColors.pinkDark
                               : AppColors.muted,
                           height: 1.15,
@@ -1463,7 +1498,7 @@ class _CategoryTabs extends StatelessWidget {
                       const SizedBox(height: 4),
                       AnimatedContainer(
                         duration: const Duration(milliseconds: 150),
-                        width: tag == active ? 18 : 0,
+                        width: tag == widget.active ? 18 : 0,
                         height: 3,
                         decoration: BoxDecoration(
                           color: AppColors.pink,

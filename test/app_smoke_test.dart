@@ -1,4 +1,6 @@
 import 'package:bili_benchmark/app/app.dart';
+import 'package:bili_benchmark/core/theme/app_colors.dart';
+import 'package:bili_benchmark/core/theme/app_theme.dart';
 import 'package:bili_benchmark/core/network/relay_client.dart';
 import 'package:bili_benchmark/core/storage/preferences.dart';
 import 'package:bili_benchmark/features/favorites/data/favorites_repository.dart';
@@ -14,6 +16,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('提示条主题为白底黑字', () {
+    final ThemeData theme = buildAppTheme();
+    expect(theme.snackBarTheme.backgroundColor, Colors.white);
+    expect(theme.snackBarTheme.contentTextStyle?.color, AppColors.ink);
+  });
+
   testWidgets('推荐页展示头部 UP 主并支持横向滑动分类与新晋榜', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3.0;
@@ -54,9 +62,22 @@ void main() {
     await tester.tap(find.text('科技数码').first);
     await tester.pumpAndSettle();
     expect(find.text('6 位'), findsOneWidget);
+    final ScrollableState tabScroll = tester.state<ScrollableState>(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('featured-category-tabs')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    for (int i = 0; i < 3; i++) {
+      await tester.drag(find.byType(PageView), const Offset(-320, 0));
+      await tester.pumpAndSettle();
+    }
+    expect(tabScroll.position.pixels, greaterThan(0));
 
-    await tester.drag(find.byType(PageView), const Offset(320, 0));
-    await tester.pumpAndSettle();
+    for (int i = 0; i < 4; i++) {
+      await tester.drag(find.byType(PageView), const Offset(320, 0));
+      await tester.pumpAndSettle();
+    }
     expect(find.text('新晋 / 涨粉 UP 主'), findsOneWidget);
 
     await tester.drag(find.byType(PageView), const Offset(320, 0));

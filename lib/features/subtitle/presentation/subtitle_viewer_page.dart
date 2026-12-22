@@ -1516,16 +1516,6 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
                   color: AppColors.ink,
                 ),
               ),
-              const SizedBox(height: 4),
-              Text(
-                '基于当前字幕的全部文案提取 · 字号越大出现次数越多',
-                style: const TextStyle(
-                  fontSize: 10.5,
-                  color: AppColors.tertiary,
-                  height: 1.45,
-                ),
-              ),
-              const SizedBox(height: 6),
               WordCloudCanvas(words: words, height: 230),
             ],
           ),
@@ -1559,15 +1549,6 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
                   value: '${fmtExact(w.count)} 次',
                 ),
             ],
-          ),
-        ),
-        const SizedBox(height: 10),
-        const Text(
-          '* 词频基于当前字幕的全部字幕文本，已过滤常见虚词与口头禅；切换字幕语言后会自动重新计算。',
-          style: TextStyle(
-            fontSize: 10,
-            color: AppColors.tertiary,
-            height: 1.5,
           ),
         ),
       ],

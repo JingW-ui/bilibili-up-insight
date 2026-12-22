@@ -209,4 +209,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('影视飓风'), findsOneWidget);
   });
+
+  testWidgets('删除数据包提示会自动消失', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.reset);
+    final SharedPreferences prefs = await _prefsWith(<AiPack>[
+      _pack('a', '影视飓风'),
+    ]);
+    await tester.pumpWidget(_app(prefs));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('删除').first);
+    await tester.pumpAndSettle();
+    expect(find.text('已删除「影视飓风」的数据包'), findsOneWidget);
+    final SnackBar snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
+    expect(snackBar.persist, isFalse);
+    expect(snackBar.duration, const Duration(seconds: 3));
+
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('已删除「影视飓风」的数据包'), findsNothing);
+  });
 }

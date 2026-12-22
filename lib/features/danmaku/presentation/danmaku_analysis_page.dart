@@ -376,16 +376,6 @@ class _DanmakuAnalysisPageState extends ConsumerState<DanmakuAnalysisPage> {
                     color: AppColors.ink,
                   ),
                 ),
-                const SizedBox(height: 4),
-                const Text(
-                  '基于已分析弹幕提取高频词 · 字号越大出现次数越多',
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    color: AppColors.tertiary,
-                    height: 1.45,
-                  ),
-                ),
-                const SizedBox(height: 6),
                 WordCloudCanvas(words: words, height: 230),
               ],
             ),
@@ -422,15 +412,6 @@ class _DanmakuAnalysisPageState extends ConsumerState<DanmakuAnalysisPage> {
             ),
           ),
         ],
-        const SizedBox(height: 10),
-        Text(
-          '* 弹幕通过 B 站公开分段接口每段 6 分钟依次获取，最多分析前 24 段（约 2.4 万条）；单段失败会自动重试 3 次${data.truncated ? '，当前视频超出上限或部分分段未取到，已按已获取部分分析' : ''}；词频已过滤常见虚词与口头禅；下载导出基于当前已获取的弹幕。',
-          style: const TextStyle(
-            fontSize: 10,
-            color: AppColors.tertiary,
-            height: 1.5,
-          ),
-        ),
       ],
     );
   }

@@ -77,10 +77,21 @@ ThemeData buildAppTheme() {
       thickness: 1,
       space: 1,
     ),
-    snackBarTheme: const SnackBarThemeData(
+    snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: Color(0xFF222222),
-      contentTextStyle: TextStyle(color: Colors.white, fontSize: 13),
+      backgroundColor: Colors.white,
+      contentTextStyle: const TextStyle(
+        color: AppColors.ink,
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+      ),
+      actionTextColor: AppColors.pinkDark,
+      elevation: 4,
+      insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: AppColors.borderSoft),
+      ),
     ),
     progressIndicatorTheme: const ProgressIndicatorThemeData(
       color: AppColors.pink,

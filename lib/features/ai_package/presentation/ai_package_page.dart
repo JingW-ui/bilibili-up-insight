@@ -198,15 +198,6 @@ class _AiPackagePageState extends ConsumerState<AiPackagePage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 7),
-              const Text(
-                '数据包、分析过的视频和缓存音频都只保存在本机，随时回来查看或继续播放。',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: AppColors.muted,
-                  height: 1.55,
-                ),
-              ),
               const SizedBox(height: 14),
               _FilterBar(
                 filter: _filter,
@@ -279,9 +270,10 @@ class _AiPackagePageState extends ConsumerState<AiPackagePage> {
       ..showSnackBar(
         SnackBar(
           content: Text('已删除「${pack.upName}」的数据包'),
+          duration: const Duration(seconds: 3),
+          persist: false,
           action: SnackBarAction(
             label: '撤销',
-            textColor: AppColors.pink,
             onPressed: () {
               ref.read(aiPacksProvider.notifier).restore(pack);
             },
@@ -457,18 +449,6 @@ class _EmptyLibrary extends StatelessWidget {
                 fontSize: 16,
                 fontWeight: FontWeight.w800,
                 color: AppColors.ink,
-              ),
-            ),
-          ),
-          const SizedBox(height: 7),
-          const Center(
-            child: Text(
-              '先去「推荐」解析 UP 主，生成数据包、查看字幕或缓存音频后，\n都会出现在这里，方便回来继续查看。',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12.5,
-                color: AppColors.tertiary,
-                height: 1.55,
               ),
             ),
           ),

@@ -665,14 +665,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
               ],
             ),
-            const SizedBox(height: 22),
-            const Center(
-              child: Text(
-                '登录凭证仅保存在本机，通过中继转发给 B 站官方接口',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 10.5, color: AppColors.tertiary),
-              ),
-            ),
           ],
         ),
       ),

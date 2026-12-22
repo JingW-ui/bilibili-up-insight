@@ -328,8 +328,13 @@ void main() {
     expect(find.text('已加入'), findsOneWidget);
     expect(prefs.getString('music_meta_v1'), contains('"cid":12345'));
     expect(prefs.getString('music_meta_v1'), contains('"inLibrary":true'));
-    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('已加入音乐库'), findsOneWidget);
+    final SnackBar snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
+    expect(snackBar.persist, isFalse);
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('已加入音乐库'), findsNothing);
   });
 
   testWidgets('非音乐仍保留手动加入入口，确认后可加入音乐库', (

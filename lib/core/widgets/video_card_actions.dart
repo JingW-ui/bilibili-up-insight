@@ -146,7 +146,8 @@ class _VideoCardActionsState extends ConsumerState<VideoCardActions> {
       ..showSnackBar(
         SnackBar(
           content: Text(text),
-          duration: const Duration(seconds: 2),
+          duration: const Duration(seconds: 3),
+          persist: false,
           action: openMusic
               ? SnackBarAction(
                   label: '去播放',
