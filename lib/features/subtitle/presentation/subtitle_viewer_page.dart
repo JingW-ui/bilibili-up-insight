@@ -784,6 +784,9 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
       MaterialPageRoute<void>(
         builder: (BuildContext context) => AudioPlayerPage(
           audioPath: path,
+          bvid: source.bvid,
+          cid: source.cid,
+          durationMs: (source.duration * 1000).round(),
           title: source.title,
           owner: source.owner,
           cover: source.cover,

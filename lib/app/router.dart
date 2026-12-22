@@ -8,6 +8,7 @@ import '../features/danmaku/presentation/danmaku_analysis_page.dart';
 import '../features/favorites/presentation/favorites_folder_page.dart';
 import '../features/favorites/presentation/favorites_page.dart';
 import '../features/featured/presentation/featured_page.dart';
+import '../features/music/presentation/music_library_page.dart';
 import '../features/settings/presentation/asr_settings_page.dart';
 import '../features/settings/presentation/settings_page.dart';
 import '../features/subtitle/presentation/subtitle_viewer_page.dart';
@@ -31,6 +32,11 @@ GoRouter createAppRouter() {
             path: '/packages',
             builder: (BuildContext context, GoRouterState state) =>
                 const AiPackagePage(),
+          ),
+          GoRoute(
+            path: '/music',
+            builder: (BuildContext context, GoRouterState state) =>
+                const MusicLibraryPage(),
           ),
           GoRoute(
             path: '/settings',

@@ -63,6 +63,8 @@ class _AiPackagePageState extends ConsumerState<AiPackagePage> {
       MaterialPageRoute<void>(
         builder: (BuildContext context) => AudioPlayerPage(
           audioPath: audio.path,
+          bvid: audio.bvid,
+          cid: audio.cid,
           title: audio.title.trim().isEmpty ? audio.bvid : audio.title,
           owner: audio.owner,
           cover: audio.cover,
