@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/relay_client.dart';
 import '../../../core/utils/formatters.dart';
+import '../domain/music_classifier.dart';
 import '../domain/music_track.dart';
 
 /// 把 B 站视频解析成一首可加入音乐库的曲目（拿到 cid、标题、UP 主、封面、时长）。
@@ -75,13 +76,22 @@ class MusicSourceRepository {
     final String apiOwner = '${ownerMap['name'] ?? ''}'.trim();
     final String apiCover = picUrl(data['pic']);
     final int seconds = duration > 0 ? duration : durationSec;
+    final String finalTitle = apiTitle.isNotEmpty ? apiTitle : title.trim();
+    final MusicClassification classification = MusicClassifier.classify(
+      title: finalTitle,
+      desc: '${data['desc'] ?? ''}',
+      tname: '${data['tname'] ?? ''}',
+      durationSec: seconds,
+    );
     final MusicTrack track = MusicTrack(
       bvid: id,
       cid: cid,
-      title: apiTitle.isNotEmpty ? apiTitle : title.trim(),
+      title: finalTitle,
       owner: apiOwner.isNotEmpty ? apiOwner : owner.trim(),
       cover: apiCover.isNotEmpty ? apiCover : picUrl(cover),
       durationMs: seconds * 1000,
+      mediaKind: classification.kind,
+      mediaReason: classification.reason,
     );
     _cache[id] = track;
     return track;

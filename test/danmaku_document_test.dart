@@ -121,4 +121,46 @@ void main() {
     expect(map['好喜欢'], 2);
     expect(map['前方高能'], 2);
   });
+
+  test('弹幕导出支持 XML / JSON / TXT / ASS', () {
+    const DanmakuVideoData data = DanmakuVideoData(
+      bvid: 'BV1test',
+      cid: 123,
+      title: '测试视频',
+      owner: '测试 UP',
+      cover: '',
+      play: 10,
+      duration: 90,
+      totalDanmaku: 2,
+      entries: <DanmakuEntry>[
+        DanmakuEntry(progressMs: 62000, content: 'a<b>&"'),
+        DanmakuEntry(progressMs: 1000, content: '好耶'),
+      ],
+      segmentsFetched: 1,
+      truncated: false,
+    );
+
+    final String xml = buildDanmakuXml(data);
+    expect(xml, contains('<chatid>123</chatid>'));
+    expect(xml, contains('p="1.000,1,25,16777215,'));
+    expect(xml, contains('好耶</d>'));
+    expect(xml, contains('a&lt;b&gt;&amp;&quot;</d>'));
+
+    final Map<String, dynamic> json =
+        jsonDecode(buildDanmakuJson(data)) as Map<String, dynamic>;
+    expect(json['count'], 2);
+    final List<dynamic> list = json['danmaku'] as List<dynamic>;
+    expect((list.first as Map<String, dynamic>)['content'], '好耶');
+    expect((list.last as Map<String, dynamic>)['progressMs'], 62000);
+
+    final String txt = buildDanmakuTxt(data);
+    expect(txt, contains('[00:01] 好耶'));
+    expect(txt, contains('[01:02] a<b>&"'));
+
+    final String ass = buildDanmakuAss(data);
+    expect(ass, contains('[Script Info]'));
+    expect(ass, contains('Dialogue: 0,0:00:01.00,'));
+    expect(ass, contains(',好耶'));
+    expect(ass, contains(',a<b>&"'));
+  });
 }

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/storage/preferences.dart';
+import 'music_classifier.dart';
 import 'music_track.dart';
 
 class MusicMeta {
@@ -21,6 +22,7 @@ class MusicMeta {
     this.favorite = false,
     this.inLibrary = false,
     this.addedAt = 0,
+    this.mediaKind = MusicMediaKind.unknown,
   });
 
   final String key;
@@ -38,6 +40,7 @@ class MusicMeta {
   /// 用户通过「加入音乐」显式加入音乐库，不要求提前下载音频。
   final bool inLibrary;
   final int addedAt;
+  final MusicMediaKind mediaKind;
 
   MusicMeta copyWith({
     String? title,
@@ -50,6 +53,7 @@ class MusicMeta {
     bool? favorite,
     bool? inLibrary,
     int? addedAt,
+    MusicMediaKind? mediaKind,
   }) {
     return MusicMeta(
       key: key,
@@ -65,6 +69,7 @@ class MusicMeta {
       favorite: favorite ?? this.favorite,
       inLibrary: inLibrary ?? this.inLibrary,
       addedAt: addedAt ?? this.addedAt,
+      mediaKind: mediaKind ?? this.mediaKind,
     );
   }
 
@@ -82,6 +87,7 @@ class MusicMeta {
     'favorite': favorite,
     'inLibrary': inLibrary,
     'addedAt': addedAt,
+    'mediaKind': mediaKind.name,
   };
 
   factory MusicMeta.fromJson(Map<String, dynamic> j) => MusicMeta(
@@ -98,7 +104,15 @@ class MusicMeta {
     favorite: j['favorite'] == true,
     inLibrary: j['inLibrary'] == true,
     addedAt: (j['addedAt'] as num?)?.toInt() ?? 0,
+    mediaKind: _kindFromName('${j['mediaKind'] ?? ''}'),
   );
+}
+
+MusicMediaKind _kindFromName(String name) {
+  for (final MusicMediaKind k in MusicMediaKind.values) {
+    if (k.name == name) return k;
+  }
+  return MusicMediaKind.unknown;
 }
 
 /// 本机音乐库的轻量元数据：喜欢、最近播放与断点续播进度。
@@ -137,6 +151,7 @@ class MusicMetaNotifier extends Notifier<Map<String, MusicMeta>> {
               favorite: meta.favorite,
               inLibrary: meta.inLibrary,
               addedAt: meta.addedAt,
+              mediaKind: meta.mediaKind,
             );
           }
         }
@@ -185,6 +200,9 @@ class MusicMetaNotifier extends Notifier<Map<String, MusicMeta>> {
       favorite: old?.favorite ?? track.favorite,
       inLibrary: old?.inLibrary ?? track.inLibrary,
       addedAt: old?.addedAt ?? track.addedAt,
+      mediaKind: track.mediaKind != MusicMediaKind.unknown
+          ? track.mediaKind
+          : (old?.mediaKind ?? MusicMediaKind.unknown),
     );
   }
 
@@ -216,6 +234,9 @@ class MusicMetaNotifier extends Notifier<Map<String, MusicMeta>> {
         durationMs: track.durationMs > 0 ? track.durationMs : base.durationMs,
         inLibrary: true,
         addedAt: base.addedAt > 0 ? base.addedAt : now,
+        mediaKind: track.mediaKind != MusicMediaKind.unknown
+            ? track.mediaKind
+            : base.mediaKind,
       ),
     );
   }

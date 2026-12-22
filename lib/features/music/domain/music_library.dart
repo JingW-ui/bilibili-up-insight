@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../ai_package/domain/local_library.dart';
 import '../../subtitle/data/audio_download_repository.dart';
 import '../../subtitle/domain/subtitle_document.dart';
+import 'music_classifier.dart';
 import 'music_meta.dart';
 import 'music_track.dart';
 
@@ -54,17 +55,38 @@ final musicLibraryProvider = FutureProvider.autoDispose<MusicLibraryData>((
       favorite: m.favorite,
       inLibrary: m.inLibrary,
       addedAt: m.addedAt,
+      mediaKind: m.mediaKind != MusicMediaKind.unknown
+          ? m.mediaKind
+          : base.mediaKind,
     );
+  }
+
+  /// 自动收集的条目用轻量规则过滤明显非音乐内容；手动加入的（inLibrary）永远保留。
+  bool autoAllowed(String key, String title, int durationSec) {
+    final MusicMeta? m = meta[key];
+    if (m?.inLibrary ?? false) return true;
+    final MusicMediaKind kind =
+        (m != null && m.mediaKind != MusicMediaKind.unknown)
+        ? m.mediaKind
+        : MusicClassifier.classify(
+            title: title,
+            durationSec: durationSec,
+          ).kind;
+    return kind != MusicMediaKind.nonMusic;
   }
 
   for (final SubtitleSource v in local.videos) {
     if (v.bvid.isEmpty) continue;
     final String key = '${v.bvid}_${v.cid}';
     final CachedAudio? audio = audioByKey[key];
+    final String baseTitle = v.title.trim().isNotEmpty
+        ? v.title
+        : (audio?.title ?? v.bvid);
+    if (!autoAllowed(key, baseTitle, v.duration)) continue;
     final MusicTrack base = MusicTrack(
       bvid: v.bvid,
       cid: v.cid,
-      title: v.title.trim().isNotEmpty ? v.title : (audio?.title ?? v.bvid),
+      title: baseTitle,
       owner: v.owner.trim().isNotEmpty ? v.owner : (audio?.owner ?? ''),
       cover: v.cover.trim().isNotEmpty ? v.cover : (audio?.cover ?? ''),
       audioPath: audio?.path ?? '',
@@ -81,10 +103,12 @@ final musicLibraryProvider = FutureProvider.autoDispose<MusicLibraryData>((
         ? '${a.bvid}_${a.cid}'
         : 'path:${a.path}';
     if (merged.containsKey(key)) continue;
+    final String title = a.title.trim().isNotEmpty ? a.title : a.bvid;
+    if (!autoAllowed(key, title, 0)) continue;
     final MusicTrack base = MusicTrack(
       bvid: a.bvid,
       cid: a.cid,
-      title: a.title.trim().isNotEmpty ? a.title : a.bvid,
+      title: title,
       owner: a.owner,
       cover: a.cover,
       audioPath: a.path,

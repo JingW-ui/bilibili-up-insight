@@ -167,14 +167,7 @@ void main() {
 
     await tester.tap(find.text('AI 总结'));
     await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey<String>('subtitle-ai-summary-empty')),
-      findsOneWidget,
-    );
-    expect(find.text('生成 AI 总结'), findsOneWidget);
-
-    await tester.tap(find.text('生成 AI 总结'));
-    await tester.pumpAndSettle();
+    expect(find.text('生成 AI 总结'), findsNothing);
     expect(relay.calls.single, <String, dynamic>{
       'bvid': _bvid,
       'cid': _cid,

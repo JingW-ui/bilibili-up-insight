@@ -6,6 +6,7 @@ import 'package:bili_benchmark/features/subtitle/data/audio_download_repository.
 import 'package:bili_benchmark/features/subtitle/domain/subtitle_document.dart';
 import 'package:bili_benchmark/features/music/application/music_player_controller.dart';
 import 'package:bili_benchmark/features/music/data/music_source_repository.dart';
+import 'package:bili_benchmark/features/music/domain/music_classifier.dart';
 import 'package:bili_benchmark/features/music/domain/music_library.dart';
 import 'package:bili_benchmark/features/music/domain/music_meta.dart';
 import 'package:bili_benchmark/features/music/domain/music_track.dart';
@@ -330,10 +331,114 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
   });
+
+  testWidgets('非音乐仍保留手动加入入口，确认后可加入音乐库', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          musicSourceRepositoryProvider.overrideWithValue(
+            _FakeMusicSourceRepository(
+              kind: MusicMediaKind.nonMusic,
+              reason: '标题含“教程”',
+            ),
+          ),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: VideoCardActions(
+              bvid: 'BV1tutorial',
+              title: '吉他入门教程',
+              owner: '测试 UP',
+              durationSec: 600,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('加入音乐'));
+    await tester.pumpAndSettle();
+    expect(find.text('看起来不是音乐'), findsOneWidget);
+    expect(find.textContaining('标题含“教程”'), findsOneWidget);
+
+    await tester.tap(find.text('仍要加入'));
+    await tester.pumpAndSettle(const Duration(seconds: 3));
+    expect(find.text('已加入'), findsOneWidget);
+    expect(prefs.getString('music_meta_v1'), contains('"inLibrary":true'));
+    expect(prefs.getString('music_meta_v1'), contains('"mediaKind":"nonMusic"'));
+  });
+
+  test('自动音乐库过滤明显非音乐，手动加入的仍保留', () async {
+    const SubtitleSource tutorial = SubtitleSource(
+      bvid: 'BVtutorial',
+      title: 'Python 入门教程',
+      owner: 'UP',
+      cover: '',
+      duration: 600,
+      cid: 10,
+      tracks: <SubtitleTrackOption>[],
+    );
+    const SubtitleSource song = SubtitleSource(
+      bvid: 'BVsong',
+      title: '周杰伦《晴天》官方MV',
+      owner: 'UP',
+      cover: '',
+      duration: 269,
+      cid: 11,
+      tracks: <SubtitleTrackOption>[],
+    );
+    final ProviderContainer container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        localLibraryProvider.overrideWith(
+          (Ref ref) async => const LocalLibrary(
+            videos: <SubtitleSource>[tutorial, song],
+            audios: <CachedAudio>[],
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final ProviderSubscription<AsyncValue<MusicLibraryData>> sub = container
+        .listen<AsyncValue<MusicLibraryData>>(
+          musicLibraryProvider,
+          (_, _) {},
+        );
+    addTearDown(sub.close);
+
+    MusicLibraryData data = await container.read(musicLibraryProvider.future);
+    expect(data.tracks.map((MusicTrack t) => t.bvid), <String>['BVsong']);
+
+    container.read(musicMetaProvider.notifier).addToLibrary(
+      const MusicTrack(
+        bvid: 'BVtutorial',
+        cid: 10,
+        title: 'Python 入门教程',
+        owner: 'UP',
+        cover: '',
+        durationMs: 600000,
+        mediaKind: MusicMediaKind.nonMusic,
+      ),
+    );
+    data = await container.read(musicLibraryProvider.future);
+    expect(
+      data.tracks.map((MusicTrack t) => t.bvid).toSet(),
+      <String>{'BVsong', 'BVtutorial'},
+    );
+  });
 }
 
 class _FakeMusicSourceRepository extends MusicSourceRepository {
-  _FakeMusicSourceRepository() : super(RelayClient());
+  _FakeMusicSourceRepository({
+    this.kind = MusicMediaKind.unknown,
+    this.reason = '',
+  }) : super(RelayClient());
+
+  final MusicMediaKind kind;
+  final String reason;
 
   @override
   Future<MusicTrack> resolveTrack({
@@ -350,6 +455,8 @@ class _FakeMusicSourceRepository extends MusicSourceRepository {
       owner: owner,
       cover: cover,
       durationMs: durationSec * 1000,
+      mediaKind: kind,
+      mediaReason: reason,
     );
   }
 }

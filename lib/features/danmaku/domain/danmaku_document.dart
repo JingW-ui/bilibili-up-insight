@@ -208,3 +208,143 @@ class DanmakuMetrics {
     );
   }
 }
+
+List<DanmakuEntry> sortedDanmakuEntries(List<DanmakuEntry> entries) {
+  final List<int> order = List<int>.generate(entries.length, (int i) => i);
+  order.sort((int a, int b) {
+    final int c = entries[a].progressMs.compareTo(entries[b].progressMs);
+    return c != 0 ? c : a.compareTo(b);
+  });
+  return <DanmakuEntry>[for (final int i in order) entries[i]];
+}
+
+String _xmlEscape(String input) => input
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;');
+
+String _formatClock(int ms, {bool withMillis = false}) {
+  final int safe = ms < 0 ? 0 : ms;
+  final int totalSec = safe ~/ 1000;
+  final int h = totalSec ~/ 3600;
+  final int m = (totalSec % 3600) ~/ 60;
+  final int s = totalSec % 60;
+  final String base = h > 0
+      ? '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}'
+      : '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  if (!withMillis) return base;
+  final int milli = safe % 1000;
+  return '$base.${milli.toString().padLeft(3, '0')}';
+}
+
+String _assTime(int ms) {
+  final int safe = ms < 0 ? 0 : ms;
+  final int totalCs = safe ~/ 10;
+  final int h = totalCs ~/ 360000;
+  final int m = (totalCs % 360000) ~/ 6000;
+  final int s = (totalCs % 6000) ~/ 100;
+  final int cs = totalCs % 100;
+  return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}.${cs.toString().padLeft(2, '0')}';
+}
+
+String _assEscape(String input) => input
+    .replaceAll('\r\n', ' ')
+    .replaceAll('\n', ' ')
+    .replaceAll('\r', ' ')
+    .replaceAll('\\', r'\\')
+    .replaceAll('{', r'\{')
+    .replaceAll('}', r'\}');
+
+/// 导出为 B 站标准弹幕 XML（可直接被多数播放器/弹幕工具导入）。
+String buildDanmakuXml(DanmakuVideoData data, {DateTime? exportedAt}) {
+  final StringBuffer sb = StringBuffer()
+    ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
+    ..writeln('<i>')
+    ..writeln('  <chatserver>chat.bilibili.com</chatserver>')
+    ..writeln('  <chatid>${data.cid}</chatid>')
+    ..writeln('  <mission>0</mission>')
+    ..writeln(
+      '  <maxlimit>${data.totalDanmaku > 0 ? data.totalDanmaku : data.entries.length}</maxlimit>',
+    )
+    ..writeln('  <state>0</state>')
+    ..writeln('  <real_name>0</real_name>')
+    ..writeln('  <source>k-v</source>');
+  final int stamp = ((exportedAt ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000);
+  final List<DanmakuEntry> list = sortedDanmakuEntries(data.entries);
+  for (int i = 0; i < list.length; i++) {
+    final DanmakuEntry e = list[i];
+    final String time = (e.progressMs / 1000).toStringAsFixed(3);
+    sb.writeln(
+      '  <d p="$time,1,25,16777215,$stamp,0,0,${i + 1}">${_xmlEscape(e.content)}</d>',
+    );
+  }
+  sb.writeln('</i>');
+  return sb.toString();
+}
+
+/// 导出为带视频元信息的 JSON。
+String buildDanmakuJson(DanmakuVideoData data) {
+  final List<DanmakuEntry> list = sortedDanmakuEntries(data.entries);
+  final Map<String, dynamic> payload = <String, dynamic>{
+    'bvid': data.bvid,
+    'cid': data.cid,
+    'title': data.title,
+    'owner': data.owner,
+    'duration': data.duration,
+    'count': list.length,
+    'danmaku': <Map<String, dynamic>>[
+      for (final DanmakuEntry e in list)
+        <String, dynamic>{
+          'progressMs': e.progressMs,
+          'time': e.progressMs / 1000,
+          'content': e.content,
+        },
+    ],
+  };
+  return const JsonEncoder.withIndent('  ').convert(payload);
+}
+
+/// 导出为按时间排序的纯文本：`[mm:ss] 弹幕内容`。
+String buildDanmakuTxt(DanmakuVideoData data) {
+  final List<DanmakuEntry> list = sortedDanmakuEntries(data.entries);
+  final StringBuffer sb = StringBuffer();
+  for (final DanmakuEntry e in list) {
+    sb.writeln('[${_formatClock(e.progressMs)}] ${e.content}');
+  }
+  return sb.toString();
+}
+
+/// 导出为 ASS 字幕弹幕（可在剪辑软件/播放器中直接叠加）。
+String buildDanmakuAss(DanmakuVideoData data) {
+  final StringBuffer sb = StringBuffer()
+    ..writeln('[Script Info]')
+    ..writeln('ScriptType: v4.00+')
+    ..writeln('PlayResX: 1920')
+    ..writeln('PlayResY: 1080')
+    ..writeln('WrapStyle: 2')
+    ..writeln('ScaledBorderAndShadow: yes')
+    ..writeln()
+    ..writeln('[V4+ Styles]')
+    ..writeln(
+      'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    )
+    ..writeln(
+      'Style: Default,Microsoft YaHei,44,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,36,1',
+    )
+    ..writeln()
+    ..writeln('[Events]')
+    ..writeln(
+      'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    );
+  final List<DanmakuEntry> list = sortedDanmakuEntries(data.entries);
+  for (final DanmakuEntry e in list) {
+    final int duration = (3000 + e.content.length * 120).clamp(3000, 8000).toInt();
+    final int start = e.progressMs < 0 ? 0 : e.progressMs;
+    sb.writeln(
+      'Dialogue: 0,${_assTime(start)},${_assTime(start + duration)},Default,,0,0,0,,${_assEscape(e.content)}',
+    );
+  }
+  return sb.toString();
+}

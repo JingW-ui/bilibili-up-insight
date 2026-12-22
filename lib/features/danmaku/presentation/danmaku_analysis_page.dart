@@ -1,10 +1,13 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/network/relay_client.dart';
+import '../../../core/platform/download_saver.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../benchmark/presentation/widgets/bench_widgets.dart';
+import '../../subtitle/domain/subtitle_document.dart' show safeFilePart;
 import '../../subtitle/domain/subtitle_word_cloud.dart';
 import '../../subtitle/presentation/widgets/word_cloud_view.dart';
 import '../data/danmaku_repository.dart';
@@ -33,6 +36,7 @@ class _DanmakuAnalysisPageState extends ConsumerState<DanmakuAnalysisPage> {
   int _progressDone = 0;
   int _progressTotal = 0;
   int _progressEntries = 0;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -82,6 +86,57 @@ class _DanmakuAnalysisPageState extends ConsumerState<DanmakuAnalysisPage> {
         _error = e is RelayException ? e.message : '$e';
       });
     }
+  }
+
+  Future<void> _download(String format) async {
+    final DanmakuVideoData? data = _data;
+    if (data == null || _saving) return;
+    setState(() => _saving = true);
+    try {
+      final String base = safeFilePart(
+        data.title.trim().isEmpty ? widget.bvid : data.title.trim(),
+      );
+      final String fileName = '${base}_弹幕.$format';
+      late final String content;
+      late final String mimeType;
+      switch (format) {
+        case 'xml':
+          content = buildDanmakuXml(data);
+          mimeType = 'application/xml';
+        case 'json':
+          content = buildDanmakuJson(data);
+          mimeType = 'application/json';
+        case 'ass':
+          content = buildDanmakuAss(data);
+          mimeType = 'text/plain';
+        default:
+          content = buildDanmakuTxt(data);
+          mimeType = 'text/plain';
+      }
+      final String path = await DownloadSaver.saveText(
+        fileName: fileName,
+        content: content,
+        mimeType: mimeType,
+      );
+      if (mounted) _toast('已保存到 $path');
+    } catch (e) {
+      if (mounted) {
+        final String message = e is MissingPluginException
+            ? '当前设备不支持保存到下载目录'
+            : '$e';
+        _toast('保存失败：$message');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  void _toast(String text) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(text), duration: const Duration(seconds: 3)),
+      );
   }
 
   @override
@@ -161,6 +216,79 @@ class _DanmakuAnalysisPageState extends ConsumerState<DanmakuAnalysisPage> {
           fallbackTitle: widget.initialTitle.isNotEmpty
               ? widget.initialTitle
               : widget.bvid,
+        ),
+        const SizedBox(height: 10),
+        InfoPanel(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  const Icon(
+                    Icons.download_rounded,
+                    size: 15,
+                    color: AppColors.muted,
+                  ),
+                  const SizedBox(width: 5),
+                  const Text(
+                    '下载弹幕',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.muted,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    _saving
+                        ? '保存中…'
+                        : '${fmtExact(data.entries.length)} 条',
+                    style: const TextStyle(
+                      fontSize: 10,
+                      color: AppColors.tertiary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: _DanmakuExportButton(
+                      icon: Icons.code_rounded,
+                      label: 'XML',
+                      onTap: _saving ? null : () => _download('xml'),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _DanmakuExportButton(
+                      icon: Icons.data_object_rounded,
+                      label: 'JSON',
+                      onTap: _saving ? null : () => _download('json'),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _DanmakuExportButton(
+                      icon: Icons.description_outlined,
+                      label: 'TXT',
+                      onTap: _saving ? null : () => _download('txt'),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _DanmakuExportButton(
+                      icon: Icons.subtitles_outlined,
+                      label: 'ASS',
+                      onTap: _saving ? null : () => _download('ass'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 12),
         InfoPanel(
@@ -296,7 +424,7 @@ class _DanmakuAnalysisPageState extends ConsumerState<DanmakuAnalysisPage> {
         ],
         const SizedBox(height: 10),
         Text(
-          '* 弹幕通过 B 站公开分段接口每段 6 分钟依次获取，最多分析前 24 段（约 2.4 万条）；单段失败会自动重试 3 次${data.truncated ? '，当前视频超出上限或部分分段未取到，已按已获取部分分析' : ''}；词频已过滤常见虚词与口头禅。',
+          '* 弹幕通过 B 站公开分段接口每段 6 分钟依次获取，最多分析前 24 段（约 2.4 万条）；单段失败会自动重试 3 次${data.truncated ? '，当前视频超出上限或部分分段未取到，已按已获取部分分析' : ''}；词频已过滤常见虚词与口头禅；下载导出基于当前已获取的弹幕。',
           style: const TextStyle(
             fontSize: 10,
             color: AppColors.tertiary,
@@ -381,6 +509,52 @@ class _DanmakuAnalysisPageState extends ConsumerState<DanmakuAnalysisPage> {
 
   String _wordLabel(String word) =>
       word.length > 6 ? '${word.substring(0, 6)}…' : word;
+}
+
+class _DanmakuExportButton extends StatelessWidget {
+  const _DanmakuExportButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool enabled = onTap != null;
+    return Opacity(
+      opacity: enabled ? 1 : 0.42,
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: 34,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Icon(icon, size: 14, color: AppColors.muted),
+                const SizedBox(width: 4),
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _DanmakuVideoCard extends StatelessWidget {

@@ -270,6 +270,22 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
       _summaryLoading = false;
       _summaryError = '';
     });
+    if (_view == _SubtitleView.summary) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _ensureSummaryGenerated();
+      });
+    }
+  }
+
+  void _selectView(_SubtitleView view) {
+    setState(() => _view = view);
+    if (view == _SubtitleView.summary) _ensureSummaryGenerated();
+  }
+
+  /// 点开「AI 总结」即自动生成；已有缓存不重复请求，失败后由错误面板重试。
+  void _ensureSummaryGenerated() {
+    if (_summary != null || _summaryLoading || _summaryError.isNotEmpty) return;
+    unawaited(_generateSummary());
   }
 
   Future<void> _load({bool force = false}) async {
@@ -1164,33 +1180,32 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
                   _ModeTab(
                     label: '时间轴',
                     selected: _view == _SubtitleView.timeline,
-                    onTap: () => setState(() => _view = _SubtitleView.timeline),
+                    onTap: () => _selectView(_SubtitleView.timeline),
                   ),
                   _ModeTab(
                     label: '文稿模式',
                     selected: _view == _SubtitleView.script,
-                    onTap: () => setState(() => _view = _SubtitleView.script),
+                    onTap: () => _selectView(_SubtitleView.script),
                   ),
                   _ModeTab(
                     label: '纯文本',
                     selected: _view == _SubtitleView.plain,
-                    onTap: () => setState(() => _view = _SubtitleView.plain),
+                    onTap: () => _selectView(_SubtitleView.plain),
                   ),
                   _ModeTab(
                     label: 'AI 总结',
                     selected: _view == _SubtitleView.summary,
-                    onTap: () => setState(() => _view = _SubtitleView.summary),
+                    onTap: () => _selectView(_SubtitleView.summary),
                   ),
                   _ModeTab(
                     label: '风格分析',
                     selected: _view == _SubtitleView.style,
-                    onTap: () => setState(() => _view = _SubtitleView.style),
+                    onTap: () => _selectView(_SubtitleView.style),
                   ),
                   _ModeTab(
                     label: '词云分析',
                     selected: _view == _SubtitleView.wordCloud,
-                    onTap: () =>
-                        setState(() => _view = _SubtitleView.wordCloud),
+                    onTap: () => _selectView(_SubtitleView.wordCloud),
                   ),
                 ],
               ),
@@ -1731,7 +1746,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
         ],
       );
     }
-    if (_summaryLoading) {
+    if (_summaryLoading || _summary == null) {
       return ListView(
         key: const ValueKey<String>('subtitle-ai-summary-loading'),
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 30),
@@ -1780,80 +1795,7 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
         ],
       );
     }
-    final AiSummary? summary = _summary;
-    if (summary == null) {
-      return ListView(
-        key: const ValueKey<String>('subtitle-ai-summary-empty'),
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 30),
-        children: <Widget>[
-          InfoPanel(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Row(
-                  children: <Widget>[
-                    Icon(
-                      Icons.auto_awesome_outlined,
-                      size: 16,
-                      color: AppColors.pinkDark,
-                    ),
-                    SizedBox(width: 5),
-                    Text(
-                      'AI 总结',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.ink,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '把当前字幕交给 AI，生成一句话总结、核心要点、章节时间线和关键词。',
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    height: 1.55,
-                    color: AppColors.muted,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: _generateSummary,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.pink,
-                      foregroundColor: Colors.white,
-                      minimumSize: const Size.fromHeight(40),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      textStyle: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    icon: const Icon(Icons.auto_awesome_outlined, size: 16),
-                    label: const Text('生成 AI 总结'),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                const Text(
-                  '基于当前字幕生成，仅供参考；结果会缓存在本机，同一字幕重复查看不再消耗额度。',
-                  style: TextStyle(
-                    fontSize: 10,
-                    height: 1.5,
-                    color: AppColors.tertiary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      );
-    }
+    final AiSummary summary = _summary!;
     return ListView(
       key: const ValueKey<String>('subtitle-ai-summary-result'),
       padding: const EdgeInsets.fromLTRB(16, 2, 16, 40),

@@ -1,3 +1,5 @@
+import 'music_classifier.dart';
+
 /// 音乐库里的一首“歌”：本质上是 B 站视频的音频缓存，
 /// 既可以是已分析过的视频（可随播随缓存），也可以是本地已缓存的音频。
 class MusicTrack {
@@ -17,6 +19,8 @@ class MusicTrack {
     this.favorite = false,
     this.inLibrary = false,
     this.addedAt = 0,
+    this.mediaKind = MusicMediaKind.unknown,
+    this.mediaReason = '',
   });
 
   final String bvid;
@@ -36,6 +40,10 @@ class MusicTrack {
   /// 用户是否通过「加入音乐」显式收藏进音乐库。
   final bool inLibrary;
   final int addedAt;
+
+  /// 音乐/非音乐判断结果与依据（用于自动过滤和手动加入前的提醒）。
+  final MusicMediaKind mediaKind;
+  final String mediaReason;
 
   String get key => bvid.isEmpty ? 'path:$audioPath' : '${bvid}_$cid';
   bool get isCached => audioPath.isNotEmpty;
@@ -57,6 +65,8 @@ class MusicTrack {
     bool? favorite,
     bool? inLibrary,
     int? addedAt,
+    MusicMediaKind? mediaKind,
+    String? mediaReason,
   }) {
     return MusicTrack(
       bvid: bvid ?? this.bvid,
@@ -74,6 +84,8 @@ class MusicTrack {
       favorite: favorite ?? this.favorite,
       inLibrary: inLibrary ?? this.inLibrary,
       addedAt: addedAt ?? this.addedAt,
+      mediaKind: mediaKind ?? this.mediaKind,
+      mediaReason: mediaReason ?? this.mediaReason,
     );
   }
 }

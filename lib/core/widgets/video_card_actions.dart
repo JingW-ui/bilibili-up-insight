@@ -3,7 +3,9 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../features/music/data/music_source_repository.dart';
+import '../../features/music/domain/music_classifier.dart';
 import '../../features/music/domain/music_meta.dart';
+import '../../features/music/domain/music_track.dart';
 import '../network/relay_client.dart';
 import '../theme/app_colors.dart';
 
@@ -75,6 +77,12 @@ class _VideoCardActionsState extends ConsumerState<VideoCardActions> {
             durationSec: widget.durationSec,
           );
       if (!mounted) return;
+      if (track.mediaKind == MusicMediaKind.nonMusic) {
+        // 确认框等待期间停止按钮转圈，避免动画一直运行。
+        setState(() => _adding = false);
+        final bool confirmed = await _confirmNonMusic(track);
+        if (!mounted || !confirmed) return;
+      }
       notifier.addToLibrary(track);
       _showMessage('已加入音乐库', openMusic: true);
     } catch (e) {
@@ -84,6 +92,33 @@ class _VideoCardActionsState extends ConsumerState<VideoCardActions> {
     } finally {
       if (mounted) setState(() => _adding = false);
     }
+  }
+
+  Future<bool> _confirmNonMusic(MusicTrack track) async {
+    final String name = track.displayTitle;
+    final String reason = track.mediaReason.isEmpty
+        ? '知识、教程或解说内容'
+        : track.mediaReason;
+    final bool? result = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: const Text('看起来不是音乐'),
+        content: Text(
+          '「$name」更像$reason，不太适合当作歌曲播放。\n\n仍然要手动加入音乐库吗？',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('仍要加入'),
+          ),
+        ],
+      ),
+    );
+    return result == true;
   }
 
   void _showMessage(String text, {bool openMusic = false}) {
