@@ -155,11 +155,11 @@ class _LocalAsrSheetState extends ConsumerState<LocalAsrSheet> {
       case LocalAsrStage.preparingAudio:
         return '从 B 站音频流下载到本机缓存，不会上传服务器';
       case LocalAsrStage.decoding:
-        return '提取 16 kHz 单声道音轨';
+        return '解码 16 kHz 单声道音轨，已解码文件会自动复用';
       case LocalAsrStage.recognizing:
         return engine == LocalAsrEngine.system
             ? 'Silero VAD 自动分段后交给手机自带语音服务逐段识别'
-            : 'VAD 自动跳过静音，SenseVoice 多线程逐段识别';
+            : 'VAD 预切分人声，SenseVoice 多线程并行识别，自动跳过静音';
       case null:
         return '';
     }
@@ -306,9 +306,7 @@ class _LocalAsrSheetState extends ConsumerState<LocalAsrSheet> {
           height: 44,
           child: FilledButton(
             onPressed: () => _start(
-              preferSystem
-                  ? LocalAsrEngine.system
-                  : LocalAsrEngine.senseVoice,
+              preferSystem ? LocalAsrEngine.system : LocalAsrEngine.senseVoice,
             ),
             style: FilledButton.styleFrom(
               backgroundColor: AppColors.pink,
@@ -338,8 +336,7 @@ class _LocalAsrSheetState extends ConsumerState<LocalAsrSheet> {
             key: const ValueKey<String>('local-asr-system-entry'),
             icon: Icons.phone_android_rounded,
             title: '系统语音识别（实验）',
-            subtitle:
-                '用手机自带 ASR 再识别一遍，单独保存为「系统字幕」轨，方便和 SenseVoice 对比；无需下载 228 MB 模型。',
+            subtitle: '用手机自带 ASR 再识别一遍，单独保存为「系统字幕」轨，方便和 SenseVoice 对比；无需下载 228 MB 模型。',
             onTap: () => _start(LocalAsrEngine.system),
           ),
         if (_systemAvailable && !preferSystem) ...<Widget>[
@@ -550,7 +547,7 @@ class _LocalAsrSheetState extends ConsumerState<LocalAsrSheet> {
         ),
         const SizedBox(height: 10),
         const Text(
-          '可以关闭此面板或返回浏览其他内容，转写会在后台继续；请保持 App 在前台。',
+          '可以关闭此面板、切到其他 App 或锁屏，转写会在后台继续；从最近任务划掉界面后也会继续，通知栏可查看进度。',
           style: TextStyle(
             fontSize: 10.5,
             color: AppColors.tertiary,

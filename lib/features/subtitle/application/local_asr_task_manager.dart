@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/asr_background_service.dart';
 import '../data/local_asr_model_repository.dart';
 import '../data/local_asr_repository.dart';
 import '../data/subtitle_extract_repository.dart';
@@ -60,16 +61,25 @@ class LocalAsrOutcome {
 }
 
 /// 应用级字幕转写任务管理器：识别在独立 isolate / 原生线程中运行，
-/// 面板关闭或切换页面后任务仍在后台继续，完成后自动写入本地字幕缓存。
+/// 面板关闭或切换页面后任务仍在后台继续；同时通过 Android 前台服务提升进程优先级，
+/// 退出界面、锁屏或从最近任务划掉后转写仍继续，完成后自动写入本地字幕缓存。
 class LocalAsrTaskManager extends ChangeNotifier {
-  LocalAsrTaskManager(this._ref);
+  LocalAsrTaskManager(this._ref, {AsrBackgroundService? backgroundService})
+    : _background = backgroundService ?? const AsrBackgroundService();
 
   final Ref _ref;
+  final AsrBackgroundService _background;
   int _seq = 0;
   DateTime _lastProgressNotify = DateTime.fromMillisecondsSinceEpoch(0);
 
   LocalAsrTaskSnapshot? _active;
   LocalAsrOutcome? _lastOutcome;
+
+  bool _bgActive = false;
+  String _bgTitle = '';
+  String _bgStage = '';
+  DateTime _lastBgUpdate = DateTime.fromMillisecondsSinceEpoch(0);
+  Future<void> _bgQueue = Future<void>.value();
 
   LocalAsrTaskSnapshot? get active => _active;
   LocalAsrOutcome? get lastOutcome => _lastOutcome;
@@ -80,7 +90,7 @@ class LocalAsrTaskManager extends ChangeNotifier {
     if (_active != null) return false;
     final int id = ++_seq;
     _lastOutcome = null;
-    _active = LocalAsrTaskSnapshot(
+    final LocalAsrTaskSnapshot initial = LocalAsrTaskSnapshot(
       id: id,
       bvid: source.bvid,
       engine: engine,
@@ -91,6 +101,12 @@ class LocalAsrTaskManager extends ChangeNotifier {
         detail: engine == LocalAsrEngine.senseVoice ? '检查语音模型…' : '',
       ),
     );
+    _active = initial;
+    _bgActive = true;
+    _bgTitle = source.title.trim().isEmpty ? 'UP主解析' : source.title.trim();
+    _bgStage = '';
+    _lastBgUpdate = DateTime.fromMillisecondsSinceEpoch(0);
+    _pushBackground(initial, start: true);
     notifyListeners();
     unawaited(_run(id, source, engine));
     return true;
@@ -168,6 +184,7 @@ class LocalAsrTaskManager extends ChangeNotifier {
       );
     } finally {
       if (_active?.id == id) _active = null;
+      _stopBackground();
       notifyListeners();
     }
   }
@@ -177,7 +194,9 @@ class LocalAsrTaskManager extends ChangeNotifier {
     final LocalAsrTaskSnapshot? current = _active;
     if (current == null || current.id != id) return;
     final LocalAsrProgress old = current.progress;
-    _active = current.copyWith(progress: progress);
+    final LocalAsrTaskSnapshot updated = current.copyWith(progress: progress);
+    _active = updated;
+    _pushBackground(updated);
     final bool stageChanged = old.stage != progress.stage;
     final int pct = progress.fraction == null
         ? -1
@@ -194,6 +213,73 @@ class LocalAsrTaskManager extends ChangeNotifier {
       _lastProgressNotify = now;
       notifyListeners();
     }
+  }
+
+  void _pushBackground(LocalAsrTaskSnapshot snapshot, {bool start = false}) {
+    if (!_bgActive) return;
+    final LocalAsrProgress p = snapshot.progress;
+    final DateTime now = DateTime.now();
+    final String stage = _backgroundStageLabel(p, snapshot.engine);
+    final int? percent = p.fraction == null
+        ? null
+        : (p.fraction! * 100).round().clamp(0, 100);
+    if (!start) {
+      final bool stageChanged = stage != _bgStage;
+      final bool due =
+          now.difference(_lastBgUpdate) >= const Duration(milliseconds: 500);
+      if (!stageChanged && !due) return;
+    }
+    _bgStage = stage;
+    _lastBgUpdate = now;
+    final String detail = _backgroundDetail(p, stage, percent);
+    final String title = _bgTitle;
+    _enqueueBackground(() {
+      if (start) {
+        return _background.start(
+          title: title,
+          detail: detail,
+          percent: percent,
+        );
+      }
+      return _background.update(title: title, detail: detail, percent: percent);
+    });
+  }
+
+  void _stopBackground() {
+    if (!_bgActive) return;
+    _bgActive = false;
+    _bgStage = '';
+    _enqueueBackground(_background.stop);
+  }
+
+  void _enqueueBackground(Future<void> Function() action) {
+    _bgQueue = _bgQueue.then((_) => action()).catchError((Object _) {});
+  }
+
+  String _backgroundStageLabel(LocalAsrProgress p, LocalAsrEngine engine) {
+    switch (p.stage) {
+      case LocalAsrStage.downloadingModel:
+        if (p.detail.contains('校验')) return '正在校验语音模型';
+        if (p.detail.contains('检查')) return '正在检查语音模型';
+        return '正在下载语音模型';
+      case LocalAsrStage.preparingAudio:
+        return '正在准备音频';
+      case LocalAsrStage.decoding:
+        return '正在解码音频';
+      case LocalAsrStage.recognizing:
+        return engine == LocalAsrEngine.system ? '正在系统识别' : '正在本地识别';
+    }
+  }
+
+  String _backgroundDetail(LocalAsrProgress p, String stage, int? percent) {
+    final StringBuffer buf = StringBuffer(stage);
+    if (percent != null) buf.write(' $percent%');
+    final String extra = p.detail.trim();
+    if (extra.isNotEmpty) {
+      buf.write(' · ');
+      buf.write(extra);
+    }
+    return buf.toString();
   }
 
   String _friendlyError(Object e) {

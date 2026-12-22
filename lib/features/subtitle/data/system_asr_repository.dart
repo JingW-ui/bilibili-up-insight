@@ -12,6 +12,7 @@ import '../domain/local_asr_cues.dart';
 import '../domain/local_asr_progress.dart';
 import '../domain/subtitle_document.dart';
 import 'audio_download_repository.dart';
+import 'decoded_pcm_cache.dart';
 import 'local_asr_model_repository.dart';
 import 'local_asr_repository.dart' show localAsrModelRepositoryProvider;
 import 'local_asr_worker.dart';
@@ -85,10 +86,16 @@ class SystemAsrRepository {
     required LocalAsrModelRepository modelRepository,
     MethodChannel? channel,
     Future<Directory> Function()? tempDirProvider,
+    DecodedPcmCache? pcmCache,
   }) : _audioRepository = audioRepository,
        _modelRepository = modelRepository,
        _channel = channel ?? const MethodChannel(channelName),
-       _tempDirProvider = tempDirProvider ?? getTemporaryDirectory;
+       _pcmCache =
+           pcmCache ??
+           DecodedPcmCache(
+             channel: channel,
+             tempDirProvider: tempDirProvider ?? getTemporaryDirectory,
+           );
 
   static const String channelName = 'com.jingwui.bili_benchmark/files';
   static const double _vadShare = 0.15;
@@ -96,7 +103,7 @@ class SystemAsrRepository {
   final AudioDownloadRepository _audioRepository;
   final LocalAsrModelRepository _modelRepository;
   final MethodChannel _channel;
-  final Future<Directory> Function() _tempDirProvider;
+  final DecodedPcmCache _pcmCache;
 
   /// 当前设备是否有可能可用的系统语音识别服务（Android 13+ 且存在服务）。
   Future<bool> isAvailable() async {
@@ -157,169 +164,151 @@ class SystemAsrRepository {
       throw const LocalAsrException('当前手机没有可用的系统语音识别服务（需 Android 13+）');
     }
 
-    String? audioPath;
-    String? pcmPath;
+    onProgress(const LocalAsrProgress(stage: LocalAsrStage.preparingAudio));
+    final String audioPath;
     try {
-      onProgress(const LocalAsrProgress(stage: LocalAsrStage.preparingAudio));
-      try {
-        audioPath = await _audioRepository.ensureAudioCached(
-          bvid: source.bvid,
-          cid: source.cid,
-          title: source.title,
-          owner: source.owner,
-          cover: source.cover,
-          onProgress: (int received, int total) {
-            onProgress(
-              LocalAsrProgress(
-                stage: LocalAsrStage.preparingAudio,
-                fraction: total > 0
-                    ? (received / total).clamp(0.0, 1.0).toDouble()
-                    : null,
-                detail: total > 0
-                    ? '${_formatBytes(received)} / ${_formatBytes(total)}'
-                    : _formatBytes(received),
-              ),
-            );
-          },
-        );
-      } on RelayException catch (e) {
-        throw LocalAsrException(e.message);
-      }
-
-      onProgress(const LocalAsrProgress(stage: LocalAsrStage.decoding));
-      final Directory tempDir = await _tempDirProvider();
-      if (!await tempDir.exists()) await tempDir.create(recursive: true);
-      pcmPath =
-          '${tempDir.path}/bili_system_asr_${DateTime.now().microsecondsSinceEpoch}.pcm';
-      int? sampleCount;
-      try {
-        sampleCount = await _channel.invokeMethod<int>(
-          'decodeAudioToPcm',
-          <String, dynamic>{
-            'inputPath': audioPath,
-            'outputPath': pcmPath,
-            'sampleRate': localAsrSampleRate,
-          },
-        );
-      } on MissingPluginException {
-        throw const LocalAsrException('当前设备不支持音频解码，请更新 App');
-      } on PlatformException catch (e) {
-        throw LocalAsrException('音频解码失败：${e.message ?? e.code}');
-      }
-      if (sampleCount == null || sampleCount <= 0) {
-        throw const LocalAsrException('音频解码结果为空，请重试');
-      }
-      final int totalSamples = sampleCount;
-
-      final String vadPath = await _modelRepository.prepareVadPath();
-      onProgress(
-        const LocalAsrProgress(
-          stage: LocalAsrStage.recognizing,
-          fraction: 0,
-          detail: '正在切分人声片段…',
-        ),
-      );
-      final List<_VadRange> segments = await _runVadIsolate(
-        pcmPath: pcmPath,
-        vadPath: vadPath,
-        totalSamples: totalSamples,
-        onProgress: (int sample) {
-          final double f = (sample / totalSamples).clamp(0.0, 1.0).toDouble();
+      audioPath = await _audioRepository.ensureAudioCached(
+        bvid: source.bvid,
+        cid: source.cid,
+        title: source.title,
+        owner: source.owner,
+        cover: source.cover,
+        onProgress: (int received, int total) {
           onProgress(
             LocalAsrProgress(
-              stage: LocalAsrStage.recognizing,
-              fraction: f * _vadShare,
-              detail:
-                  '正在切分人声片段 · ${_formatClock(sample / localAsrSampleRate)} / '
-                  '${_formatClock(totalSamples / localAsrSampleRate)}',
+              stage: LocalAsrStage.preparingAudio,
+              fraction: total > 0
+                  ? (received / total).clamp(0.0, 1.0).toDouble()
+                  : null,
+              detail: total > 0
+                  ? '${_formatBytes(received)} / ${_formatBytes(total)}'
+                  : _formatBytes(received),
             ),
           );
         },
       );
-      if (segments.isEmpty) {
-        throw const LocalAsrException('没有检测到清晰的人声，可能是纯音乐或无人声视频');
-      }
+    } on RelayException catch (e) {
+      throw LocalAsrException(e.message);
+    }
 
-      final String language = _guessLanguage(source);
-      final List<SubtitleCue> cues = <SubtitleCue>[];
-      for (int i = 0; i < segments.length; i++) {
-        final _VadRange seg = segments[i];
-        String text = '';
-        try {
-          text =
-              (await _channel.invokeMethod<String>(
-                'systemAsrSegment',
-                <String, dynamic>{
-                  'pcmPath': pcmPath,
-                  'startSample': seg.start,
-                  'endSample': seg.end,
-                  'language': language,
-                },
-              ))?.trim() ??
-              '';
-        } on MissingPluginException {
-          throw const LocalAsrException('当前设备不支持系统语音识别，请更新 App');
-        } on PlatformException catch (e) {
-          throw LocalAsrException(_describePlatformError(e));
-        }
-        final double startSec = seg.start / localAsrSampleRate;
-        final double endSec = seg.end / localAsrSampleRate;
-        if (text.isNotEmpty) {
-          cues.addAll(
-            buildLocalAsrCues(<LocalAsrTimedSegment>[
-              LocalAsrTimedSegment(
-                start: startSec,
-                end: endSec < startSec + 0.2 ? startSec + 0.2 : endSec,
-                text: text,
-              ),
-            ]),
-          );
-        }
-        final double progress = seg.end / totalSamples;
+    onProgress(
+      const LocalAsrProgress(stage: LocalAsrStage.decoding, detail: '正在解码音频…'),
+    );
+    final DecodedPcm pcm = await _pcmCache.obtain(
+      key: '${source.bvid}_${source.cid}',
+      audioPath: audioPath,
+      sampleRate: localAsrSampleRate,
+    );
+    onProgress(
+      LocalAsrProgress(
+        stage: LocalAsrStage.decoding,
+        fraction: 1,
+        detail: pcm.fromCache
+            ? '已复用解码缓存 · ${_formatClock(pcm.sampleCount / localAsrSampleRate)}'
+            : '解码完成 · ${_formatClock(pcm.sampleCount / localAsrSampleRate)}',
+      ),
+    );
+    final String pcmPath = pcm.path;
+    final int totalSamples = pcm.sampleCount;
+
+    final String vadPath = await _modelRepository.prepareVadPath();
+    onProgress(
+      const LocalAsrProgress(
+        stage: LocalAsrStage.recognizing,
+        fraction: 0,
+        detail: '正在切分人声片段…',
+      ),
+    );
+    final List<_VadRange> segments = await _runVadIsolate(
+      pcmPath: pcmPath,
+      vadPath: vadPath,
+      totalSamples: totalSamples,
+      onProgress: (int sample) {
+        final double f = (sample / totalSamples).clamp(0.0, 1.0).toDouble();
         onProgress(
           LocalAsrProgress(
             stage: LocalAsrStage.recognizing,
-            fraction: (_vadShare + (1 - _vadShare) * progress)
-                .clamp(0.0, 1.0)
-                .toDouble(),
+            fraction: f * _vadShare,
             detail:
-                '第 ${i + 1} / ${segments.length} 段 · '
-                '${_formatClock(endSec)} / ${_formatClock(totalSamples / localAsrSampleRate)}',
+                '正在切分人声片段 · ${_formatClock(sample / localAsrSampleRate)} / '
+                '${_formatClock(totalSamples / localAsrSampleRate)}',
           ),
         );
-      }
-      if (cues.isEmpty) {
-        throw const LocalAsrException('系统语音识别没有识别到内容，可能缺少离线语言包或该机型识别服务不可用');
-      }
-
-      final int duration = source.duration > 0
-          ? source.duration
-          : (totalSamples / localAsrSampleRate).round();
-      return SubtitleDocument(
-        bvid: source.bvid,
-        title: source.title,
-        owner: source.owner,
-        cover: source.cover,
-        duration: duration,
-        track: const SubtitleTrackOption(
-          lan: systemAsrTrackLan,
-          lanDoc: systemAsrTrackName,
-          isAi: true,
-          subtitleUrl: '',
-        ),
-        cues: cues,
-      );
-    } finally {
-      // 音频保留在应用私有缓存中，后续转写/试听可直接复用；这里只清理 PCM。
-      if (pcmPath != null) {
-        try {
-          final File f = File(pcmPath);
-          if (await f.exists()) await f.delete();
-        } catch (_) {
-          // 清理临时 PCM 失败不影响识别结果。
-        }
-      }
+      },
+    );
+    if (segments.isEmpty) {
+      throw const LocalAsrException('没有检测到清晰的人声，可能是纯音乐或无人声视频');
     }
+
+    final String language = _guessLanguage(source);
+    final List<SubtitleCue> cues = <SubtitleCue>[];
+    for (int i = 0; i < segments.length; i++) {
+      final _VadRange seg = segments[i];
+      String text = '';
+      try {
+        text =
+            (await _channel.invokeMethod<String>(
+              'systemAsrSegment',
+              <String, dynamic>{
+                'pcmPath': pcmPath,
+                'startSample': seg.start,
+                'endSample': seg.end,
+                'language': language,
+              },
+            ))?.trim() ??
+            '';
+      } on MissingPluginException {
+        throw const LocalAsrException('当前设备不支持系统语音识别，请更新 App');
+      } on PlatformException catch (e) {
+        throw LocalAsrException(_describePlatformError(e));
+      }
+      final double startSec = seg.start / localAsrSampleRate;
+      final double endSec = seg.end / localAsrSampleRate;
+      if (text.isNotEmpty) {
+        cues.addAll(
+          buildLocalAsrCues(<LocalAsrTimedSegment>[
+            LocalAsrTimedSegment(
+              start: startSec,
+              end: endSec < startSec + 0.2 ? startSec + 0.2 : endSec,
+              text: text,
+            ),
+          ]),
+        );
+      }
+      final double progress = seg.end / totalSamples;
+      onProgress(
+        LocalAsrProgress(
+          stage: LocalAsrStage.recognizing,
+          fraction: (_vadShare + (1 - _vadShare) * progress)
+              .clamp(0.0, 1.0)
+              .toDouble(),
+          detail:
+              '第 ${i + 1} / ${segments.length} 段 · '
+              '${_formatClock(endSec)} / ${_formatClock(totalSamples / localAsrSampleRate)}',
+        ),
+      );
+    }
+    if (cues.isEmpty) {
+      throw const LocalAsrException('系统语音识别没有识别到内容，可能缺少离线语言包或该机型识别服务不可用');
+    }
+
+    final int duration = source.duration > 0
+        ? source.duration
+        : (totalSamples / localAsrSampleRate).round();
+    return SubtitleDocument(
+      bvid: source.bvid,
+      title: source.title,
+      owner: source.owner,
+      cover: source.cover,
+      duration: duration,
+      track: const SubtitleTrackOption(
+        lan: systemAsrTrackLan,
+        lanDoc: systemAsrTrackName,
+        isAi: true,
+        subtitleUrl: '',
+      ),
+      cues: cues,
+    );
   }
 
   String _guessLanguage(SubtitleSource source) {

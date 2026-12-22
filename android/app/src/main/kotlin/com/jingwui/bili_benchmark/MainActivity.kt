@@ -1,6 +1,8 @@
 package com.jingwui.bili_benchmark
 
+import android.app.ActivityManager
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -39,6 +41,11 @@ class MainActivity : FlutterActivity() {
     private var audioPlayer: MediaPlayer? = null
     private var audioPlayerSpeed = 1.0f
     private var audioCompleted = false
+
+    // 复用 Application 中创建的缓存引擎：划掉最近任务后引擎和 Dart 转写任务仍由前台服务保活。
+    override fun getCachedEngineId(): String = BenchmarkApp.MAIN_ENGINE_ID
+
+    override fun shouldDestroyEngineWithHost(): Boolean = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -81,17 +88,23 @@ class MainActivity : FlutterActivity() {
                             result.error("DECODE_FAILED", "输出路径为空", null)
                             return@setMethodCallHandler
                         }
-                        // 11 分钟音频解码需要几秒，放到后台线程避免卡住界面。
+                        // 解码放到后台线程并提升线程优先级，避免卡住界面或解码饿死。
                         Thread {
                             try {
-                                val count = decodeAudioToPcm(inputPath, outputPath, sampleRate)
+                                val count = AudioPcmDecoder.decode(inputPath, outputPath, sampleRate)
                                 runOnUiThread { result.success(count) }
                             } catch (e: Exception) {
                                 runOnUiThread {
                                     result.error("DECODE_FAILED", e.message ?: "音频解码失败", null)
                                 }
                             }
-                        }.start()
+                        }.apply {
+                            name = "AsrAudioDecode"
+                            start()
+                        }
+                    }
+                    "getAsrProfile" -> {
+                        result.success(asrDeviceProfile())
                     }
                     "systemAsrAvailable" -> {
                         result.success(isSystemAsrAvailable())
@@ -348,151 +361,6 @@ class MainActivity : FlutterActivity() {
             file.outputStream().use { output -> input.copyTo(output) }
         }
         return if (usePublic) "下载/UP主解析/${file.name}" else file.absolutePath
-    }
-
-    /**
-     * 使用系统 MediaExtractor + MediaCodec 将 m4a/m4s 音频解码为 16k 单声道小端 s16le PCM。
-     * 不依赖 ffmpeg，APK 不增加额外体积；返回写入的采样点数。
-     */
-    private fun decodeAudioToPcm(inputPath: String, outputPath: String, targetRate: Int): Long {
-        val extractor = MediaExtractor()
-        var decoder: MediaCodec? = null
-        var output: BufferedOutputStream? = null
-        val outFile = File(outputPath)
-        var completed = false
-        try {
-            extractor.setDataSource(inputPath)
-            var trackIndex = -1
-            var format: MediaFormat? = null
-            for (i in 0 until extractor.trackCount) {
-                val f = extractor.getTrackFormat(i)
-                val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
-                if (mime.startsWith("audio/")) {
-                    trackIndex = i
-                    format = f
-                    break
-                }
-            }
-            if (trackIndex < 0 || format == null) {
-                throw IllegalStateException("音频文件中没有可解码的音轨")
-            }
-            extractor.selectTrack(trackIndex)
-            val mime = format.getString(MediaFormat.KEY_MIME)
-                ?: throw IllegalStateException("未知音频编码")
-            decoder = MediaCodec.createDecoderByType(mime)
-            decoder.configure(format, null, null, 0)
-            decoder.start()
-            output = BufferedOutputStream(FileOutputStream(outFile), 64 * 1024)
-
-            val info = MediaCodec.BufferInfo()
-            var inputDone = false
-            var outputDone = false
-            var resampler: LinearResampler? = null
-            var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
-            var sampleCount = 0L
-
-            while (!outputDone) {
-                if (!inputDone) {
-                    val inIndex = decoder.dequeueInputBuffer(10_000)
-                    if (inIndex >= 0) {
-                        val inputBuffer = decoder.getInputBuffer(inIndex)
-                            ?: throw IllegalStateException("无法获取音频解码输入缓冲")
-                        val sampleSize = extractor.readSampleData(inputBuffer, 0)
-                        if (sampleSize < 0) {
-                            decoder.queueInputBuffer(
-                                inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM
-                            )
-                            inputDone = true
-                        } else {
-                            decoder.queueInputBuffer(
-                                inIndex, 0, sampleSize, extractor.sampleTime, 0
-                            )
-                            extractor.advance()
-                        }
-                    }
-                }
-                val outIndex = decoder.dequeueOutputBuffer(info, 10_000)
-                when {
-                    outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        val outFormat = decoder.outputFormat
-                        val srcRate = outFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        val channels = outFormat
-                            .getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                            .coerceAtLeast(1)
-                        if (outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
-                            pcmEncoding = outFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)
-                        }
-                        resampler = LinearResampler(srcRate, targetRate, channels)
-                    }
-                    outIndex >= 0 -> {
-                        if (info.size > 0) {
-                            val buf = decoder.getOutputBuffer(outIndex)
-                            if (buf != null) {
-                                val r = resampler
-                                    ?: throw IllegalStateException("音频解码器未提供输出格式")
-                                buf.position(info.offset)
-                                buf.limit(info.offset + info.size)
-                                val slice = buf.slice()
-                                slice.order(ByteOrder.LITTLE_ENDIAN)
-                                val samples: FloatArray =
-                                    if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
-                                        val fb = slice.asFloatBuffer()
-                                        val arr = FloatArray(fb.remaining())
-                                        fb.get(arr)
-                                        arr
-                                    } else {
-                                        val sb = slice.asShortBuffer()
-                                        val arr = FloatArray(sb.remaining())
-                                        for (i in arr.indices) arr[i] = sb.get(i) / 32768f
-                                        arr
-                                    }
-                                val pcm = r.process(samples)
-                                if (pcm.isNotEmpty()) {
-                                    val bytes = ByteBuffer
-                                        .allocate(pcm.size * 2)
-                                        .order(ByteOrder.LITTLE_ENDIAN)
-                                    bytes.asShortBuffer().put(pcm)
-                                    output.write(bytes.array())
-                                    sampleCount += pcm.size
-                                }
-                            }
-                        }
-                        decoder.releaseOutputBuffer(outIndex, false)
-                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
-                            outputDone = true
-                        }
-                    }
-                }
-            }
-            if (sampleCount <= 0L) {
-                throw IllegalStateException("音频解码后没有采样数据")
-            }
-            completed = true
-            return sampleCount
-        } finally {
-            try {
-                output?.close()
-            } catch (_: Exception) {
-            }
-            if (!completed) {
-                try {
-                    outFile.delete()
-                } catch (_: Exception) {
-                }
-            }
-            try {
-                decoder?.stop()
-            } catch (_: Exception) {
-            }
-            try {
-                decoder?.release()
-            } catch (_: Exception) {
-            }
-            try {
-                extractor.release()
-            } catch (_: Exception) {
-            }
-        }
     }
 
     /** 读取应用内 WebView 完成 B 站官方登录后的 Cookie（含 HttpOnly 的 SESSDATA）。 */
@@ -785,59 +653,18 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /** 多声道混合 + 线性重采样，输出小端 16-bit 单声道 PCM。 */
-    private class LinearResampler(
-        srcRate: Int,
-        dstRate: Int,
-        private val channels: Int,
-    ) {
-        private val step = srcRate.toDouble() / dstRate.toDouble()
-        private var nextOutPos = 0.0
-        private var base = 0L
-        private var prevSample = 0f
-        private var hasPrev = false
 
-        fun process(input: FloatArray): ShortArray {
-            val frames = input.size / channels
-            if (frames <= 0) return ShortArray(0)
-            val mono = FloatArray(frames)
-            for (i in 0 until frames) {
-                var s = 0f
-                for (c in 0 until channels) s += input[i * channels + c]
-                mono[i] = s / channels
-            }
-            var result = ShortArray(((frames / step) + 8).toInt().coerceAtLeast(16))
-            var count = 0
-            while (true) {
-                val i = floor(nextOutPos).toLong()
-                val frac = (nextOutPos - i).toFloat()
-                val s0: Float
-                val s1: Float
-                if (i == base - 1 && hasPrev) {
-                    s0 = prevSample
-                    s1 = mono[0]
-                } else {
-                    val idx = (i - base).toInt()
-                    if (idx < 0 || idx + 1 >= frames) break
-                    s0 = mono[idx]
-                    s1 = mono[idx + 1]
-                }
-                val v = (s0 + (s1 - s0) * frac).coerceIn(-1f, 1f)
-                if (count == result.size) {
-                    result = result.copyOf(result.size * 2 + 8)
-                }
-                result[count++] = (v * 32767f).roundToInt()
-                    .coerceIn(-32768, 32767)
-                    .toShort()
-                nextOutPos += step
-            }
-            prevSample = mono[frames - 1]
-            hasPrev = true
-            base += frames
-            return if (count == result.size) result else result.copyOf(count)
-        }
+    /** 供本地 ASR 根据核心数与内存自动选择并行识别线程数。 */
+    private fun asrDeviceProfile(): Map<String, Any> {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val mi = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mi)
+        return mapOf(
+            "cores" to Runtime.getRuntime().availableProcessors(),
+            "totalRamMb" to (mi.totalMem / (1024L * 1024L)).toInt(),
+            "lowRam" to am.isLowRamDevice,
+        )
     }
-
     private fun uniqueFile(dir: File, fileName: String): File {
         var file = File(dir, fileName)
         if (!file.exists()) return file

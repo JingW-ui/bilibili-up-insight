@@ -5,13 +5,10 @@ import 'dart:typed_data';
 
 import 'package:sherpa_onnx/sherpa_onnx.dart' as so;
 
-import '../../benchmark/domain/subtitle_analysis.dart';
-import '../domain/local_asr_cues.dart';
-
 const int localAsrSampleRate = 16000;
 const int _vadWindow = 512;
 
-/// 独立 isolate 入口：只做 Silero VAD 分段，供系统自带 ASR 逐段识别。
+/// 独立 isolate 入口：只做 Silero VAD 分段，供本地并行识别 / 系统自带 ASR 使用。
 ///
 /// 消息协议：
 /// - `{type: 'progress', sample: int, total: int}`
@@ -69,7 +66,7 @@ List<Map<String, int>> _runVad(Map<String, Object?> args, SendPort port) {
       while (!vad!.isEmpty()) {
         final so.SpeechSegment seg = vad.front();
         vad.pop();
-        if (seg.samples.length > 0) {
+        if (seg.samples.isNotEmpty) {
           final int start = seg.start.toInt();
           segments.add(<String, int>{
             'start': start,
@@ -79,11 +76,15 @@ List<Map<String, int>> _runVad(Map<String, Object?> args, SendPort port) {
       }
     }
 
-    int lastReported = -1;
+    int lastReportedPct = -100;
+    int lastReportedSample = -1;
     void sendProgress(int sample) {
       final int clamped = sample.clamp(0, totalSamples);
-      if (clamped <= lastReported) return;
-      lastReported = clamped;
+      if (clamped <= lastReportedSample) return;
+      final int pct = (clamped * 100 / totalSamples).floor();
+      if (clamped < totalSamples && pct < lastReportedPct + 2) return;
+      lastReportedPct = pct;
+      lastReportedSample = clamped;
       port.send(<String, Object?>{
         'type': 'progress',
         'sample': clamped,
@@ -96,6 +97,7 @@ List<Map<String, int>> _runVad(Map<String, Object?> args, SendPort port) {
     final Float32List window = Float32List(_vadWindow);
     int windowFill = 0;
     int fedSamples = 0;
+    int nextReportAt = localAsrSampleRate * 2;
     try {
       while (true) {
         final List<int> raw = raf.readSync(bytesPerSecond);
@@ -112,8 +114,9 @@ List<Map<String, int>> _runVad(Map<String, Object?> args, SendPort port) {
             windowFill = 0;
             fedSamples += _vadWindow;
             drainVad();
-            if (fedSamples - lastReported >= localAsrSampleRate * 2) {
+            if (fedSamples >= nextReportAt) {
               sendProgress(fedSamples);
+              nextReportAt = fedSamples + localAsrSampleRate * 2;
             }
             if (fedSamples >= totalSamples) break;
           }
@@ -146,60 +149,45 @@ List<Map<String, int>> _runVad(Map<String, Object?> args, SendPort port) {
   return segments;
 }
 
-/// 独立 isolate 入口：VAD 分段 + SenseVoice 离线识别 + 字幕句切分。
+/// 常驻识别 worker isolate：加载一次 SenseVoice 模型，接收多个 VAD 片段并行识别。
 ///
-/// 消息协议：
-/// - `{type: 'progress', sample: int, total: int, segments: int}`
-/// - `{type: 'done', cues: [{from, to, content}], segments: [...]}` 或直接返回 cues？
-/// - `{type: 'error', message: String}`
-Future<void> localAsrWorkerEntry(Map<String, Object?> args) async {
-  final SendPort port = args['sendPort']! as SendPort;
-  try {
-    final List<SubtitleCue> cues = _runLocalAsr(args, port);
-    port.send(<String, Object?>{
-      'type': 'done',
-      'cues': cues
-          .map(
-            (SubtitleCue c) => <String, Object?>{
-              'from': c.from,
-              'to': c.to,
-              'content': c.content,
-            },
-          )
-          .toList(growable: false),
-    });
-  } catch (e) {
-    port.send(<String, Object?>{'type': 'error', 'message': _friendlyError(e)});
-  }
-}
-
-List<SubtitleCue> _runLocalAsr(Map<String, Object?> args, SendPort port) {
+/// 消息协议（主 isolate → worker）：
+/// - `{type: 'task', id: int, start: int, end: int}` 采样点范围
+/// - `{type: 'stop'}`
+///
+/// 消息协议（worker → 主 isolate）：
+/// - `{type: 'ready', worker: int, port: SendPort}`
+/// - `{type: 'result', worker: int, id: int, start: int, end: int, text, tokens, timestamps}`
+/// - `{type: 'taskError', worker: int, id: int, message: String}`
+/// - `{type: 'workerError', worker: int, message: String}`
+/// - `{type: 'stopped', worker: int}`
+Future<void> localAsrRecognizerWorkerEntry(Map<String, Object?> args) async {
+  final SendPort mainPort = args['sendPort']! as SendPort;
+  final int workerId = (args['workerId'] as int?) ?? 0;
   final String pcmPath = args['pcmPath']! as String;
   final String modelPath = args['modelPath']! as String;
   final String tokensPath = args['tokensPath']! as String;
-  final String vadPath = args['vadPath']! as String;
-  final int numThreads = (args['numThreads'] as int?) ?? 2;
+  final int numThreads = math.max(1, (args['numThreads'] as int?) ?? 2);
   final int declaredTotal = (args['totalSamples'] as int?) ?? 0;
 
-  final File pcmFile = File(pcmPath);
-  if (!pcmFile.existsSync()) {
-    throw StateError('解码后的音频文件不存在');
-  }
-  final int fileSamples = pcmFile.lengthSync() ~/ 2;
-  final int totalSamples = declaredTotal > 0
-      ? math.min(declaredTotal, fileSamples)
-      : fileSamples;
-  if (totalSamples <= 0) {
-    throw StateError('音频为空，无法识别');
-  }
-
-  // 每个 isolate 都要单独初始化 sherpa-onnx 绑定。
-  so.initBindings();
-
+  final ReceivePort commandPort = ReceivePort();
+  RandomAccessFile? raf;
   so.OfflineRecognizer? recognizer;
-  so.VoiceActivityDetector? vad;
-  final List<LocalAsrTimedSegment> segments = <LocalAsrTimedSegment>[];
   try {
+    final File pcmFile = File(pcmPath);
+    if (!pcmFile.existsSync()) {
+      throw StateError('解码后的音频文件不存在');
+    }
+    final int fileSamples = pcmFile.lengthSync() ~/ 2;
+    final int totalSamples = declaredTotal > 0
+        ? math.min(declaredTotal, fileSamples)
+        : fileSamples;
+    if (totalSamples <= 0) {
+      throw StateError('音频为空，无法识别');
+    }
+
+    // 每个 isolate 都需要初始化一次 sherpa-onnx 绑定并加载自己的模型副本。
+    so.initBindings();
     recognizer = so.OfflineRecognizer(
       so.OfflineRecognizerConfig(
         model: so.OfflineModelConfig(
@@ -216,138 +204,112 @@ List<SubtitleCue> _runLocalAsr(Map<String, Object?> args, SendPort port) {
         decodingMethod: 'greedy_search',
       ),
     );
-    vad = so.VoiceActivityDetector(
-      config: so.VadModelConfig(
-        sileroVad: so.SileroVadModelConfig(
-          model: vadPath,
-          threshold: 0.5,
-          minSilenceDuration: 0.45,
-          minSpeechDuration: 0.25,
-          windowSize: _vadWindow,
-          maxSpeechDuration: 8.0,
-        ),
-        sampleRate: localAsrSampleRate,
-        numThreads: 1,
-        debug: false,
-      ),
-      bufferSizeInSeconds: 120,
-    );
+    raf = pcmFile.openSync();
+    mainPort.send(<String, Object?>{
+      'type': 'ready',
+      'worker': workerId,
+      'port': commandPort.sendPort,
+    });
 
-    int reportedSamples = 0;
-    void sendProgress(int sample, int segmentCount) {
-      final int clamped = sample.clamp(0, totalSamples);
-      if (clamped < reportedSamples) return;
-      reportedSamples = clamped;
-      port.send(<String, Object?>{
-        'type': 'progress',
-        'sample': clamped,
-        'total': totalSamples,
-        'segments': segmentCount,
-      });
-    }
-
-    void decodeSegment(so.SpeechSegment segment) {
-      final String text;
-      final List<String> tokens;
-      final List<double> timestamps;
-      final so.OfflineStream stream = recognizer!.createStream();
+    await for (final dynamic raw in commandPort) {
+      if (raw is! Map) continue;
+      final String type = '${raw['type'] ?? ''}';
+      if (type == 'stop') break;
+      if (type != 'task') continue;
+      final int id = (raw['id'] as num?)?.toInt() ?? 0;
+      final int start = ((raw['start'] as num?)?.toInt() ?? 0).clamp(
+        0,
+        totalSamples,
+      );
+      final int end = ((raw['end'] as num?)?.toInt() ?? 0).clamp(
+        start,
+        totalSamples,
+      );
       try {
-        stream.acceptWaveform(
-          samples: segment.samples,
-          sampleRate: localAsrSampleRate,
-        );
-        recognizer.decode(stream);
-        final so.OfflineRecognizerResult result = recognizer.getResult(stream);
-        text = result.text.trim();
-        tokens = result.tokens;
-        timestamps = result.timestamps;
-      } finally {
-        stream.free();
-      }
-      final double startSec = segment.start / localAsrSampleRate;
-      final double endSec =
-          (segment.start + segment.samples.length) / localAsrSampleRate;
-      if (text.isNotEmpty) {
-        segments.add(
-          LocalAsrTimedSegment(
-            start: startSec,
-            end: endSec,
-            text: text,
-            tokens: tokens,
-            timestamps: timestamps,
-          ),
-        );
-      }
-      sendProgress(segment.start + segment.samples.length, segments.length);
-    }
-
-    void drainVad() {
-      while (!vad!.isEmpty()) {
-        final so.SpeechSegment segment = vad.front();
-        vad.pop();
-        decodeSegment(segment);
-      }
-    }
-
-    // 每次读 1 秒（16000 样本），再按 VAD 要求的 512 样本窗口喂入。
-    final RandomAccessFile raf = pcmFile.openSync();
-    const int bytesPerSecond = localAsrSampleRate * 2;
-    final Float32List window = Float32List(_vadWindow);
-    int windowFill = 0;
-    int fedSamples = 0;
-    try {
-      while (true) {
-        final List<int> raw = raf.readSync(bytesPerSecond);
-        if (raw.isEmpty) break;
-        final Uint8List bytes = raw is Uint8List
-            ? raw
-            : Uint8List.fromList(raw);
-        final ByteData bd = ByteData.sublistView(bytes);
-        final int n = bytes.length ~/ 2;
-        for (int i = 0; i < n; i++) {
-          window[windowFill++] = bd.getInt16(i * 2, Endian.little) / 32768.0;
-          if (windowFill == _vadWindow) {
-            vad.acceptWaveform(window);
-            windowFill = 0;
-            fedSamples += _vadWindow;
-            drainVad();
-            if (fedSamples - reportedSamples >= localAsrSampleRate * 2 &&
-                segments.isEmpty) {
-              // 片头持续无人声时也让进度条动起来。
-              sendProgress(fedSamples, segments.length);
-            }
-            if (fedSamples >= totalSamples) break;
-          }
+        if (end <= start) {
+          mainPort.send(<String, Object?>{
+            'type': 'result',
+            'worker': workerId,
+            'id': id,
+            'start': start,
+            'end': end,
+            'text': '',
+            'tokens': const <String>[],
+            'timestamps': const <double>[],
+          });
+          continue;
         }
-        if (fedSamples >= totalSamples) break;
-      }
-      if (windowFill > 0 && fedSamples < totalSamples) {
-        for (int i = windowFill; i < _vadWindow; i++) {
-          window[i] = 0;
+        final Float32List samples = _readPcmSamples(raf, start, end);
+        final so.OfflineStream stream = recognizer.createStream();
+        String text;
+        List<String> tokens;
+        List<double> timestamps;
+        try {
+          stream.acceptWaveform(
+            samples: samples,
+            sampleRate: localAsrSampleRate,
+          );
+          recognizer.decode(stream);
+          final so.OfflineRecognizerResult result = recognizer.getResult(
+            stream,
+          );
+          text = result.text.trim();
+          tokens = List<String>.of(result.tokens);
+          timestamps = List<double>.of(result.timestamps);
+        } finally {
+          stream.free();
         }
-        vad.acceptWaveform(window);
-        drainVad();
+        mainPort.send(<String, Object?>{
+          'type': 'result',
+          'worker': workerId,
+          'id': id,
+          'start': start,
+          'end': end,
+          'text': text,
+          'tokens': tokens,
+          'timestamps': timestamps,
+        });
+      } catch (e) {
+        mainPort.send(<String, Object?>{
+          'type': 'taskError',
+          'worker': workerId,
+          'id': id,
+          'message': _friendlyError(e),
+        });
       }
-    } finally {
-      raf.closeSync();
     }
-    vad.flush();
-    drainVad();
-    sendProgress(totalSamples, segments.length);
+  } catch (e) {
+    mainPort.send(<String, Object?>{
+      'type': 'workerError',
+      'worker': workerId,
+      'message': _friendlyError(e),
+    });
   } finally {
     try {
-      vad?.free();
+      raf?.closeSync();
     } catch (_) {}
     try {
       recognizer?.free();
     } catch (_) {}
+    commandPort.close();
+    try {
+      mainPort.send(<String, Object?>{'type': 'stopped', 'worker': workerId});
+    } catch (_) {}
   }
+}
 
-  final List<SubtitleCue> cues = buildLocalAsrCues(segments);
-  if (cues.isEmpty) {
-    throw StateError('没有检测到清晰的人声，可能是纯音乐或无人声视频');
+Float32List _readPcmSamples(RandomAccessFile raf, int start, int end) {
+  final int count = end - start;
+  raf.setPositionSync(start * 2);
+  final List<int> raw = raf.readSync(count * 2);
+  final Uint8List bytes = raw is Uint8List ? raw : Uint8List.fromList(raw);
+  final int n = bytes.length ~/ 2;
+  final Float32List samples = Float32List(n);
+  final ByteData bd = ByteData.sublistView(bytes);
+  for (int i = 0; i < n; i++) {
+    samples[i] = bd.getInt16(i * 2, Endian.little) / 32768.0;
   }
-  return cues;
+  return samples;
 }
 
 String _friendlyError(Object e) {
