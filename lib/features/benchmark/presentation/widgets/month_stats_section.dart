@@ -1,4 +1,3 @@
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_colors.dart';
@@ -8,6 +7,7 @@ import '../../domain/month_stats.dart';
 import '../../domain/up_video.dart';
 import 'bench_widgets.dart';
 import '../../../../core/widgets/cached_image.dart';
+import '../../../../core/widgets/video_card_actions.dart';
 
 class MonthStatsSection extends StatelessWidget {
   const MonthStatsSection({super.key, required this.stats});
@@ -595,20 +595,12 @@ class _RankList extends StatelessWidget {
                       const SizedBox(height: 4),
                       Row(
                         children: <Widget>[
-                          _RankActionEntry(
-                            icon: Icons.subtitles_outlined,
-                            label: '字幕分析',
-                            onTap: () => context.push(
-                              '/subtitle/${v.bvid}?title=${Uri.encodeQueryComponent(v.title)}',
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          _RankActionEntry(
-                            icon: Icons.forum_outlined,
-                            label: '弹幕分析',
-                            onTap: () => context.push(
-                              '/danmaku/${v.bvid}?title=${Uri.encodeQueryComponent(v.title)}',
-                            ),
+                          VideoCardActions(
+                            compact: true,
+                            bvid: v.bvid,
+                            title: v.title,
+                            cover: v.pic,
+                            durationSec: v.length,
                           ),
                           const Spacer(),
                           Row(
@@ -738,49 +730,6 @@ class _RankCover extends StatelessWidget {
   }
 }
 
-class _RankActionEntry extends StatelessWidget {
-  const _RankActionEntry({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(6),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 1),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(icon, size: 11.5, color: AppColors.muted),
-            const SizedBox(width: 3),
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                color: AppColors.muted,
-              ),
-            ),
-            const SizedBox(width: 1),
-            const Icon(
-              Icons.chevron_right_rounded,
-              size: 13,
-              color: AppColors.tertiary,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
 
 class _CalendarHeatGrid extends StatelessWidget {
   const _CalendarHeatGrid({required this.days, required this.maxCount});

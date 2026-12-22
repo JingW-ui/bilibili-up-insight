@@ -127,14 +127,20 @@ void main() {
     expect(find.text('获赞'), findsOneWidget);
   });
 
-  testWidgets('收藏视频卡片提供字幕提取快捷入口', (WidgetTester tester) async {
+  testWidgets('收藏视频卡片提供字幕、弹幕分析与加入音乐快捷入口', (
+    WidgetTester tester,
+  ) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3.0;
     addTearDown(tester.view.reset);
 
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
           favoritesRepositoryProvider.overrideWithValue(
             _FakeFavoritesRepository(),
           ),
@@ -148,9 +154,12 @@ void main() {
     await tester.pump();
 
     expect(find.text('收藏视频'), findsOneWidget);
-    expect(find.text('字幕提取'), findsOneWidget);
+    expect(find.text('字幕分析'), findsOneWidget);
+    expect(find.text('弹幕分析'), findsOneWidget);
+    expect(find.text('加入音乐'), findsOneWidget);
     expect(find.text('分析 UP 主'), findsOneWidget);
     expect(find.byIcon(Icons.subtitles_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.forum_outlined), findsOneWidget);
   });
 }
 

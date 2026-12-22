@@ -1,9 +1,9 @@
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/utils/links.dart';
+import '../../../../core/widgets/video_card_actions.dart';
 import '../../domain/collection.dart';
 import '../../domain/subtitle_analysis.dart';
 import '../../domain/up_video.dart';
@@ -657,34 +657,6 @@ class _AnalysisSubtitleLink extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (bvid.isEmpty) return const SizedBox.shrink();
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => context.push(
-        Uri(
-          path: '/subtitle/$bvid',
-          queryParameters: <String, String>{
-            if (title.isNotEmpty) 'title': title,
-          },
-        ).toString(),
-      ),
-      child: const Padding(
-        padding: EdgeInsets.symmetric(vertical: 2),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(Icons.subtitles_rounded, size: 12, color: AppColors.tertiary),
-            SizedBox(width: 3),
-            Text(
-              '字幕 ›',
-              style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w600,
-                color: AppColors.muted,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+    return VideoCardActions(bvid: bvid, title: title);
   }
 }

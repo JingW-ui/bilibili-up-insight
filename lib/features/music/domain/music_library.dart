@@ -52,6 +52,8 @@ final musicLibraryProvider = FutureProvider.autoDispose<MusicLibraryData>((
       lastPlayedAt: m.lastPlayedAt,
       playCount: m.playCount,
       favorite: m.favorite,
+      inLibrary: m.inLibrary,
+      addedAt: m.addedAt,
     );
   }
 
@@ -92,12 +94,33 @@ final musicLibraryProvider = FutureProvider.autoDispose<MusicLibraryData>((
     merged[key] = withMeta(base);
   }
 
+  // 用户通过视频卡片「加入音乐」显式收藏的条目：无需先下载音频，播放时再缓存。
+  for (final MusicMeta m in meta.values) {
+    if (!m.inLibrary || m.bvid.isEmpty || m.cid <= 0) continue;
+    final String key = '${m.bvid}_${m.cid}';
+    if (merged.containsKey(key)) continue;
+    merged[key] = withMeta(
+      MusicTrack(
+        bvid: m.bvid,
+        cid: m.cid,
+        title: m.title.trim().isNotEmpty ? m.title : m.bvid,
+        owner: m.owner,
+        cover: m.cover,
+        durationMs: m.durationMs,
+        inLibrary: true,
+        addedAt: m.addedAt,
+      ),
+      applyPosition: false,
+    );
+  }
+
   final List<MusicTrack> tracks = merged.values.toList();
   tracks.sort((MusicTrack a, MusicTrack b) {
     if (a.lastPlayedAt != b.lastPlayedAt) {
       return b.lastPlayedAt.compareTo(a.lastPlayedAt);
     }
     if (a.favorite != b.favorite) return a.favorite ? -1 : 1;
+    if (a.addedAt != b.addedAt) return b.addedAt.compareTo(a.addedAt);
     if (a.cachedAt != b.cachedAt) return b.cachedAt.compareTo(a.cachedAt);
     return a.displayTitle.compareTo(b.displayTitle);
   });

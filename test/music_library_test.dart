@@ -1,5 +1,11 @@
+import 'package:bili_benchmark/core/network/relay_client.dart';
 import 'package:bili_benchmark/core/storage/preferences.dart';
+import 'package:bili_benchmark/core/widgets/video_card_actions.dart';
+import 'package:bili_benchmark/features/ai_package/domain/local_library.dart';
+import 'package:bili_benchmark/features/subtitle/data/audio_download_repository.dart';
+import 'package:bili_benchmark/features/subtitle/domain/subtitle_document.dart';
 import 'package:bili_benchmark/features/music/application/music_player_controller.dart';
+import 'package:bili_benchmark/features/music/data/music_source_repository.dart';
 import 'package:bili_benchmark/features/music/domain/music_library.dart';
 import 'package:bili_benchmark/features/music/domain/music_meta.dart';
 import 'package:bili_benchmark/features/music/domain/music_track.dart';
@@ -202,4 +208,148 @@ void main() {
     expect(find.text('慢慢喜欢你'), findsOneWidget);
     expect(find.text('普通的一天'), findsNothing);
   });
+
+  test('显式加入音乐库后无需本地缓存也能进入音乐库', () async {
+    final ProviderContainer container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        localLibraryProvider.overrideWith(
+          (Ref ref) async => const LocalLibrary(
+            videos: <SubtitleSource>[],
+            audios: <CachedAudio>[],
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final MusicMetaNotifier meta = container.read(musicMetaProvider.notifier);
+    const MusicTrack track = MusicTrack(
+      bvid: 'BV1xx411c7mD',
+      cid: 888,
+      title: '测试歌曲',
+      owner: '测试 UP',
+      cover: '',
+      durationMs: 180000,
+    );
+    meta.addToLibrary(track);
+    expect(container.read(musicMetaProvider)[track.key]?.inLibrary, isTrue);
+    expect(prefs.getString('music_meta_v1'), contains('"inLibrary":true'));
+
+    final ProviderSubscription<AsyncValue<MusicLibraryData>> sub = container
+        .listen<AsyncValue<MusicLibraryData>>(
+          musicLibraryProvider,
+          (_, _) {},
+        );
+    addTearDown(sub.close);
+    final MusicLibraryData data = await container.read(
+      musicLibraryProvider.future,
+    );
+    expect(data.tracks.length, 1);
+    expect(data.tracks.single.bvid, 'BV1xx411c7mD');
+    expect(data.tracks.single.cid, 888);
+    expect(data.tracks.single.isCached, isFalse);
+  });
+
+  testWidgets('紧凑视频卡片操作行在 156 / 164 宽度下不溢出', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: <Widget>[
+                SizedBox(
+                  width: 156,
+                  child: VideoCardActions(
+                    compact: true,
+                    bvid: 'BV1',
+                    title: '最近投稿',
+                  ),
+                ),
+                SizedBox(
+                  width: 164,
+                  child: Row(
+                    children: <Widget>[
+                      VideoCardActions(
+                        compact: true,
+                        bvid: 'BV2',
+                        title: '新晋动态',
+                      ),
+                      const Spacer(),
+                      const Text(
+                        '1.2万',
+                        style: TextStyle(fontSize: 10),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('视频卡片点击加入音乐后立即标记已加入', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          musicSourceRepositoryProvider.overrideWithValue(
+            _FakeMusicSourceRepository(),
+          ),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: VideoCardActions(
+              bvid: 'BV1xx411c7mD',
+              title: '晴天',
+              owner: '周杰伦',
+              durationSec: 269,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('字幕分析'), findsOneWidget);
+    expect(find.text('弹幕分析'), findsOneWidget);
+    expect(find.text('加入音乐'), findsOneWidget);
+
+    await tester.tap(find.text('加入音乐'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('已加入'), findsOneWidget);
+    expect(prefs.getString('music_meta_v1'), contains('"cid":12345'));
+    expect(prefs.getString('music_meta_v1'), contains('"inLibrary":true'));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+  });
+}
+
+class _FakeMusicSourceRepository extends MusicSourceRepository {
+  _FakeMusicSourceRepository() : super(RelayClient());
+
+  @override
+  Future<MusicTrack> resolveTrack({
+    required String bvid,
+    String title = '',
+    String owner = '',
+    String cover = '',
+    int durationSec = 0,
+  }) async {
+    return MusicTrack(
+      bvid: bvid,
+      cid: 12345,
+      title: title,
+      owner: owner,
+      cover: cover,
+      durationMs: durationSec * 1000,
+    );
+  }
 }

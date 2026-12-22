@@ -19,6 +19,8 @@ class MusicMeta {
     this.lastPlayedAt = 0,
     this.playCount = 0,
     this.favorite = false,
+    this.inLibrary = false,
+    this.addedAt = 0,
   });
 
   final String key;
@@ -33,6 +35,10 @@ class MusicMeta {
   final int playCount;
   final bool favorite;
 
+  /// 用户通过「加入音乐」显式加入音乐库，不要求提前下载音频。
+  final bool inLibrary;
+  final int addedAt;
+
   MusicMeta copyWith({
     String? title,
     String? owner,
@@ -42,6 +48,8 @@ class MusicMeta {
     int? lastPlayedAt,
     int? playCount,
     bool? favorite,
+    bool? inLibrary,
+    int? addedAt,
   }) {
     return MusicMeta(
       key: key,
@@ -55,6 +63,8 @@ class MusicMeta {
       lastPlayedAt: lastPlayedAt ?? this.lastPlayedAt,
       playCount: playCount ?? this.playCount,
       favorite: favorite ?? this.favorite,
+      inLibrary: inLibrary ?? this.inLibrary,
+      addedAt: addedAt ?? this.addedAt,
     );
   }
 
@@ -70,6 +80,8 @@ class MusicMeta {
     'lastPlayedAt': lastPlayedAt,
     'playCount': playCount,
     'favorite': favorite,
+    'inLibrary': inLibrary,
+    'addedAt': addedAt,
   };
 
   factory MusicMeta.fromJson(Map<String, dynamic> j) => MusicMeta(
@@ -84,6 +96,8 @@ class MusicMeta {
     lastPlayedAt: (j['lastPlayedAt'] as num?)?.toInt() ?? 0,
     playCount: (j['playCount'] as num?)?.toInt() ?? 0,
     favorite: j['favorite'] == true,
+    inLibrary: j['inLibrary'] == true,
+    addedAt: (j['addedAt'] as num?)?.toInt() ?? 0,
   );
 }
 
@@ -121,6 +135,8 @@ class MusicMetaNotifier extends Notifier<Map<String, MusicMeta>> {
               lastPlayedAt: meta.lastPlayedAt,
               playCount: meta.playCount,
               favorite: meta.favorite,
+              inLibrary: meta.inLibrary,
+              addedAt: meta.addedAt,
             );
           }
         }
@@ -137,10 +153,10 @@ class MusicMetaNotifier extends Notifier<Map<String, MusicMeta>> {
     Map<String, MusicMeta> next = map;
     if (next.length > _maxEntries) {
       final List<MusicMeta> sorted = next.values.toList()
-        ..sort(
-          (MusicMeta a, MusicMeta b) =>
-              b.lastPlayedAt.compareTo(a.lastPlayedAt),
-        );
+        ..sort((MusicMeta a, MusicMeta b) {
+          if (a.inLibrary != b.inLibrary) return a.inLibrary ? -1 : 1;
+          return b.lastPlayedAt.compareTo(a.lastPlayedAt);
+        });
       next = <String, MusicMeta>{
         for (final MusicMeta m in sorted.take(_maxEntries)) m.key: m,
       };
@@ -167,6 +183,8 @@ class MusicMetaNotifier extends Notifier<Map<String, MusicMeta>> {
       lastPlayedAt: old?.lastPlayedAt ?? track.lastPlayedAt,
       playCount: old?.playCount ?? track.playCount,
       favorite: old?.favorite ?? track.favorite,
+      inLibrary: old?.inLibrary ?? track.inLibrary,
+      addedAt: old?.addedAt ?? track.addedAt,
     );
   }
 
@@ -179,6 +197,33 @@ class MusicMetaNotifier extends Notifier<Map<String, MusicMeta>> {
     if (persist) {
       _persist(next);
     }
+  }
+
+  bool isBvidInLibrary(String bvid) {
+    if (bvid.isEmpty) return false;
+    return state.values.any((MusicMeta m) => m.bvid == bvid && m.inLibrary);
+  }
+
+  /// 快捷入口：不要求已有本地音频，先记录进音乐库，播放时再按需缓存。
+  void addToLibrary(MusicTrack track) {
+    final MusicMeta base = _baseFromTrack(track);
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    _put(
+      base.copyWith(
+        title: track.title.trim().isNotEmpty ? track.title : base.title,
+        owner: track.owner.trim().isNotEmpty ? track.owner : base.owner,
+        cover: track.cover.trim().isNotEmpty ? track.cover : base.cover,
+        durationMs: track.durationMs > 0 ? track.durationMs : base.durationMs,
+        inLibrary: true,
+        addedAt: base.addedAt > 0 ? base.addedAt : now,
+      ),
+    );
+  }
+
+  void removeFromLibrary(MusicTrack track) {
+    final MusicMeta base = _baseFromTrack(track);
+    if (!base.inLibrary) return;
+    _put(base.copyWith(inLibrary: false, addedAt: 0));
   }
 
   void toggleFavorite(MusicTrack track) {

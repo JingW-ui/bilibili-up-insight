@@ -15,6 +15,8 @@ class MusicTrack {
     this.lastPlayedAt = 0,
     this.playCount = 0,
     this.favorite = false,
+    this.inLibrary = false,
+    this.addedAt = 0,
   });
 
   final String bvid;
@@ -30,6 +32,10 @@ class MusicTrack {
   final int lastPlayedAt;
   final int playCount;
   final bool favorite;
+
+  /// 用户是否通过「加入音乐」显式收藏进音乐库。
+  final bool inLibrary;
+  final int addedAt;
 
   String get key => bvid.isEmpty ? 'path:$audioPath' : '${bvid}_$cid';
   bool get isCached => audioPath.isNotEmpty;
@@ -49,6 +55,8 @@ class MusicTrack {
     int? lastPlayedAt,
     int? playCount,
     bool? favorite,
+    bool? inLibrary,
+    int? addedAt,
   }) {
     return MusicTrack(
       bvid: bvid ?? this.bvid,
@@ -64,6 +72,8 @@ class MusicTrack {
       lastPlayedAt: lastPlayedAt ?? this.lastPlayedAt,
       playCount: playCount ?? this.playCount,
       favorite: favorite ?? this.favorite,
+      inLibrary: inLibrary ?? this.inLibrary,
+      addedAt: addedAt ?? this.addedAt,
     );
   }
 }

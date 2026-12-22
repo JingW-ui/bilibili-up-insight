@@ -9,6 +9,7 @@ import '../../../../core/utils/links.dart';
 import '../../data/up_data_repository.dart';
 import '../../domain/collection.dart';
 import '../../../../core/widgets/cached_image.dart';
+import '../../../../core/widgets/video_card_actions.dart';
 
 class CollectionDetailSheet extends ConsumerStatefulWidget {
   const CollectionDetailSheet({
@@ -325,36 +326,26 @@ class _CollectionDetailSheetState extends ConsumerState<CollectionDetailSheet> {
                                       ),
                                     ),
                                     const SizedBox(height: 3),
-                                    GestureDetector(
-                                      onTap: () {
-                                        final GoRouter router = GoRouter.of(
-                                          context,
-                                        );
-                                        final String bvid = items[i].bvid;
-                                        final String title = items[i].title;
-                                        Navigator.of(context).pop();
-                                        WidgetsBinding.instance
-                                            .addPostFrameCallback((_) {
-                                              router.push(
-                                                Uri(
-                                                  path: '/subtitle/$bvid',
-                                                  queryParameters:
-                                                      <String, String>{
-                                                        if (title.isNotEmpty)
-                                                          'title': title,
-                                                      },
-                                                ).toString(),
-                                              );
-                                            });
-                                      },
-                                      child: const Text(
-                                        '在 App 内查看字幕 ›',
-                                        style: TextStyle(
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.pinkDark,
-                                        ),
-                                      ),
+                                    VideoCardActions(
+                                      compact: true,
+                                      inSheet: true,
+                                      bvid: items[i].bvid,
+                                      title: items[i].title,
+                                      cover: items[i].pic,
+                                      durationSec: items[i].duration,
+                                      onNavigate:
+                                          (BuildContext navContext, String location) {
+                                            final GoRouter router = GoRouter.of(
+                                              navContext,
+                                            );
+                                            Navigator.of(navContext).pop();
+                                            WidgetsBinding.instance
+                                                .addPostFrameCallback((
+                                                  _,
+                                                ) {
+                                                  router.push(location);
+                                                });
+                                          },
                                     ),
                                   ],
                                 ),

@@ -10,6 +10,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/links.dart';
 import '../../../core/widgets/brand_logo.dart';
+import '../../../core/widgets/video_card_actions.dart';
 import '../../auth/presentation/bilibili_login_page.dart';
 import '../data/featured_repository.dart';
 import '../data/rising_repository.dart';
@@ -922,8 +923,8 @@ class _RisingDynamicsSection extends StatelessWidget {
       );
     }
     final String hint = sectorLabel == '全部'
-        ? '近期投稿 · 点封面播放 · 点字幕分析拆解'
-        : '$sectorLabel分区近期投稿 · 点封面播放 · 点字幕分析拆解';
+        ? '近期投稿 · 点封面播放 · 可做字幕 / 弹幕分析或加入音乐库'
+        : '$sectorLabel分区近期投稿 · 点封面播放 · 可做字幕 / 弹幕分析或加入音乐库';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -994,18 +995,7 @@ class _RisingDynamicCard extends StatelessWidget {
     openBilibiliVideo(item.video.bvid);
   }
 
-  void _openSubtitle(BuildContext context) {
-    if (item.video.bvid.isEmpty) return;
-    context.push(
-      Uri(
-        path: '/subtitle/${item.video.bvid}',
-        queryParameters: <String, String>{
-          if (item.video.title.isNotEmpty) 'title': item.video.title,
-        },
-      ).toString(),
-    );
-  }
-
+  
   void _openUp(BuildContext context) {
     context.push(
       Uri(
@@ -1158,57 +1148,46 @@ class _RisingDynamicCard extends StatelessWidget {
           const SizedBox(height: 2),
           Row(
             children: <Widget>[
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => _openSubtitle(context),
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 2),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Icon(
-                        Icons.subtitles_outlined,
-                        size: 11.5,
-                        color: AppColors.muted,
-                      ),
-                      SizedBox(width: 3),
-                      Text(
-                        '字幕分析 ›',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.muted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+              VideoCardActions(
+                compact: true,
+                bvid: item.video.bvid,
+                title: item.video.title,
+                owner: item.upName,
+                cover: item.video.pic,
+                durationSec: item.video.length,
               ),
-              const Spacer(),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _openVideo,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      const Icon(
-                        Icons.play_arrow_rounded,
-                        size: 13,
-                        color: AppColors.muted,
-                      ),
-                      const SizedBox(width: 1),
-                      Text(
-                        fmtCount(item.video.play),
-                        style: const TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.muted,
-                          height: 1.1,
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _openVideo,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            const Icon(
+                              Icons.play_arrow_rounded,
+                              size: 13,
+                              color: AppColors.muted,
+                            ),
+                            const SizedBox(width: 1),
+                            Text(
+                              fmtCount(item.video.play),
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.muted,
+                                height: 1.1,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -1794,7 +1773,7 @@ class _InfoSheet extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             const Text(
-              '头部名单从各分区挑选 36 位有代表性的头部账号（影视飓风只保留主账号，不再混入矩阵子账号）；左右滑动页面即可切换分类。「新晋/涨粉」分类收录 40 位创作者：2025 百大新面孔、年度新人，以及 2026-12 B 站热门榜中近期表现突出的成长型 UP 主，游戏 / 知识 / 科技 / 动画 / 生活五个分区各 8 位；可切到「涨粉快 / 点赞快 / 互动快」看榜，实时刷新头像、粉丝与获赞，并展示他们的最新投稿，点「字幕分析」可直接进入字幕页拆解作品。',
+              '头部名单从各分区挑选 36 位有代表性的头部账号（影视飓风只保留主账号，不再混入矩阵子账号）；左右滑动页面即可切换分类。「新晋/涨粉」分类收录 40 位创作者：2025 百大新面孔、年度新人，以及 2026-12 B 站热门榜中近期表现突出的成长型 UP 主，游戏 / 知识 / 科技 / 动画 / 生活五个分区各 8 位；可切到「涨粉快 / 点赞快 / 互动快」看榜，实时刷新头像、粉丝与获赞，并展示他们的最新投稿，点视频卡片下方的「字幕 / 弹幕 / 音乐」可直接拆解作品或加入音乐库。',
               style: TextStyle(
                 fontSize: 12.5,
                 height: 1.65,

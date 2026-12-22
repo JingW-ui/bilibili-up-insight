@@ -10,6 +10,7 @@ import '../../benchmark/presentation/widgets/bench_widgets.dart';
 import '../data/favorites_repository.dart';
 import '../domain/fav_models.dart';
 import '../../../core/widgets/cached_image.dart';
+import '../../../core/widgets/video_card_actions.dart';
 
 class FavoritesFolderPage extends ConsumerStatefulWidget {
   const FavoritesFolderPage({
@@ -119,18 +120,7 @@ class _FavoritesFolderPageState extends ConsumerState<FavoritesFolderPage> {
     );
   }
 
-  void _openSubtitle(FavVideo video) {
-    if (video.bvid.isEmpty) return;
-    context.push(
-      Uri(
-        path: '/subtitle/${video.bvid}',
-        queryParameters: <String, String>{
-          if (video.title.isNotEmpty) 'title': video.title,
-        },
-      ).toString(),
-    );
-  }
-
+  
   List<_UpperAgg> _aggregateUps() {
     final Map<String, _UpperAgg> map = <String, _UpperAgg>{};
     for (final FavVideo v in _videos) {
@@ -326,7 +316,7 @@ class _FavoritesFolderPageState extends ConsumerState<FavoritesFolderPage> {
                   title: '收藏视频',
                   badge: '已加载 ${_videos.length}',
                   description:
-                      '点击封面打开原视频；「字幕提取」在 App 内查看并下载字幕，「分析 UP 主」进入该 UP 的解析页。',
+                      '点击封面打开原视频；底部可直达字幕分析、弹幕分析或加入音乐库，「分析 UP 主」进入该 UP 的解析页。',
                 ),
                 const SizedBox(height: 10),
                 for (final FavVideo v in _videos) ...<Widget>[
@@ -335,9 +325,6 @@ class _FavoritesFolderPageState extends ConsumerState<FavoritesFolderPage> {
                     onOpenVideo: v.bvid.isEmpty
                         ? null
                         : () => openBilibiliVideo(v.bvid),
-                    onExtractSubtitle: v.bvid.isEmpty
-                        ? null
-                        : () => _openSubtitle(v),
                     onAnalyzeUp: v.upperMid.isEmpty
                         ? null
                         : () => _openUp(v.upperMid, v.upperName),
@@ -459,13 +446,11 @@ class _VideoCard extends StatelessWidget {
   const _VideoCard({
     required this.video,
     required this.onOpenVideo,
-    required this.onExtractSubtitle,
     required this.onAnalyzeUp,
   });
 
   final FavVideo video;
   final VoidCallback? onOpenVideo;
-  final VoidCallback? onExtractSubtitle;
   final VoidCallback? onAnalyzeUp;
 
   @override
@@ -595,11 +580,22 @@ class _VideoCard extends StatelessWidget {
           const SizedBox(height: 9),
           Row(
             children: <Widget>[
-              _QuietAction(
-                icon: Icons.subtitles_rounded,
-                label: '字幕提取',
-                onTap: onExtractSubtitle,
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: VideoCardActions(
+                    bvid: video.bvid,
+                    title: video.title,
+                    owner: video.upperName,
+                    cover: video.cover,
+                    durationSec: video.duration,
+                  ),
+                ),
               ),
+            ],
+          ),
+          Row(
+            children: <Widget>[
               const Spacer(),
               _QuietAction(
                 icon: Icons.person_search_rounded,

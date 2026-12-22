@@ -1,13 +1,13 @@
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/utils/links.dart';
+import '../../../../core/widgets/video_card_actions.dart';
 import '../../domain/up_video.dart';
 import '../../../../core/widgets/cached_image.dart';
 
-/// 最近 10 条投稿的紧凑横向卡片条：封面/标题打开 B 站原视频，底部「字幕 ›」直达 App 内字幕页。
+/// 最近 10 条投稿的紧凑横向卡片条：封面/标题打开 B 站原视频，底部可直达字幕、弹幕分析或加入音乐库。
 class RecentVideosSection extends StatelessWidget {
   const RecentVideosSection({super.key, required this.videos});
 
@@ -65,18 +65,6 @@ class _RecentVideoCard extends StatelessWidget {
   void _openVideo() {
     if (video.bvid.isEmpty) return;
     openBilibiliVideo(video.bvid);
-  }
-
-  void _openSubtitle(BuildContext context) {
-    if (video.bvid.isEmpty) return;
-    context.push(
-      Uri(
-        path: '/subtitle/${video.bvid}',
-        queryParameters: <String, String>{
-          if (video.title.isNotEmpty) 'title': video.title,
-        },
-      ).toString(),
-    );
   }
 
   @override
@@ -168,32 +156,13 @@ class _RecentVideoCard extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 3),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => _openSubtitle(context),
-            child: const Padding(
-              padding: EdgeInsets.symmetric(vertical: 2),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Icon(
-                    Icons.subtitles_rounded,
-                    size: 13,
-                    color: AppColors.tertiary,
-                  ),
-                  SizedBox(width: 3),
-                  Text(
-                    '字幕 ›',
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.muted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          const SizedBox(height: 2),
+          VideoCardActions(
+            compact: true,
+            bvid: video.bvid,
+            title: video.title,
+            cover: video.pic,
+            durationSec: video.length,
           ),
         ],
       ),

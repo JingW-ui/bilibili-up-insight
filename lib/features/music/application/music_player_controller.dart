@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../ai_package/domain/local_library.dart';
 import '../../subtitle/data/audio_download_repository.dart';
 import '../../subtitle/data/audio_player_bridge.dart';
 import '../domain/music_meta.dart';
@@ -171,6 +172,8 @@ class MusicPlayerController extends Notifier<MusicPlayerState> {
           },
         );
     if (seq != _loadSeq) return path;
+    // 刚缓存完成的音频同步进本地库，返回音乐库时能显示“已缓存”。
+    ref.invalidate(localLibraryProvider);
     final List<MusicTrack> queue = List<MusicTrack>.of(state.queue);
     if (index < queue.length && queue[index].key == track.key) {
       queue[index] = track.copyWith(audioPath: path);
