@@ -82,14 +82,12 @@ class SystemAsrDiagnostics {
 /// 便于和 SenseVoice 同片对比。
 class SystemAsrRepository {
   SystemAsrRepository({
-    required AudioDownloadRepository audioRepository,
-    required LocalAsrModelRepository modelRepository,
+    required this.audioRepository,
+    required this.modelRepository,
     MethodChannel? channel,
     Future<Directory> Function()? tempDirProvider,
     DecodedPcmCache? pcmCache,
-  }) : _audioRepository = audioRepository,
-       _modelRepository = modelRepository,
-       _channel = channel ?? const MethodChannel(channelName),
+  }) : _channel = channel ?? const MethodChannel(channelName),
        _pcmCache =
            pcmCache ??
            DecodedPcmCache(
@@ -100,8 +98,8 @@ class SystemAsrRepository {
   static const String channelName = 'com.jingwui.bili_benchmark/files';
   static const double _vadShare = 0.15;
 
-  final AudioDownloadRepository _audioRepository;
-  final LocalAsrModelRepository _modelRepository;
+  final AudioDownloadRepository audioRepository;
+  final LocalAsrModelRepository modelRepository;
   final MethodChannel _channel;
   final DecodedPcmCache _pcmCache;
 
@@ -167,7 +165,7 @@ class SystemAsrRepository {
     onProgress(const LocalAsrProgress(stage: LocalAsrStage.preparingAudio));
     final String audioPath;
     try {
-      audioPath = await _audioRepository.ensureAudioCached(
+      audioPath = await audioRepository.ensureAudioCached(
         bvid: source.bvid,
         cid: source.cid,
         title: source.title,
@@ -211,7 +209,7 @@ class SystemAsrRepository {
     final String pcmPath = pcm.path;
     final int totalSamples = pcm.sampleCount;
 
-    final String vadPath = await _modelRepository.prepareVadPath();
+    final String vadPath = await modelRepository.prepareVadPath();
     onProgress(
       const LocalAsrProgress(
         stage: LocalAsrStage.recognizing,

@@ -20,15 +20,13 @@ import 'local_asr_worker.dart';
 /// VAD 预分段 + 多线程 SenseVoice 并行识别 → 生成可缓存的字幕文档。
 class LocalAsrRepository {
   LocalAsrRepository({
-    required AudioDownloadRepository audioRepository,
-    required LocalAsrModelRepository modelRepository,
+    required this.audioRepository,
+    required this.modelRepository,
     MethodChannel? channel,
     Future<Directory> Function()? tempDirProvider,
     DecodedPcmCache? pcmCache,
     this.parallelismProvider,
-  }) : _audioRepository = audioRepository,
-       _modelRepository = modelRepository,
-       _channel =
+  }) : _channel =
            channel ?? const MethodChannel('com.jingwui.bili_benchmark/files'),
        _pcmCache =
            pcmCache ??
@@ -37,8 +35,8 @@ class LocalAsrRepository {
              tempDirProvider: tempDirProvider ?? getTemporaryDirectory,
            );
 
-  final AudioDownloadRepository _audioRepository;
-  final LocalAsrModelRepository _modelRepository;
+  final AudioDownloadRepository audioRepository;
+  final LocalAsrModelRepository modelRepository;
   final MethodChannel _channel;
   final DecodedPcmCache _pcmCache;
   final Future<AsrParallelism> Function()? parallelismProvider;
@@ -47,15 +45,15 @@ class LocalAsrRepository {
     required SubtitleSource source,
     required void Function(LocalAsrProgress progress) onProgress,
   }) async {
-    final LocalAsrPaths paths = await _modelRepository.preparePaths();
-    if (!await _modelRepository.isModelReady()) {
+    final LocalAsrPaths paths = await modelRepository.preparePaths();
+    if (!await modelRepository.isModelReady()) {
       throw const LocalAsrException('本地语音模型尚未下载');
     }
 
     onProgress(const LocalAsrProgress(stage: LocalAsrStage.preparingAudio));
     String audioPath;
     try {
-      audioPath = await _audioRepository.ensureAudioCached(
+      audioPath = await audioRepository.ensureAudioCached(
         bvid: source.bvid,
         cid: source.cid,
         title: source.title,

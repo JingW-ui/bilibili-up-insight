@@ -18,6 +18,7 @@
 - 音频下载与本地离线字幕识别
 - Android 13+ 系统语音识别实验轨
 - AI 借鉴数据包生成与导出
+- 从收藏夹收藏音频到本地音乐库并播放 / 导出
 
 项目采用 Flutter 开发，目前优先支持 Android；iOS 端尚未构建，后续可在补齐原生能力后复用大部分业务代码。
 
@@ -41,6 +42,7 @@
 - 时间轴、文稿模式、纯文本、AI 总结、风格分析、词云分析六种视图
 - 文稿模式自动去语气词、补标点并按停顿分段，可复制或导出文稿 TXT
 - AI 总结生成一句话总结、核心要点、章节时间线与关键词，按视频与字幕轨缓存在本机（目前仅支持 B 站字幕轨，需登录且中继配置 `ZHIPU_API_KEY`）
+- 切到「AI 总结」页自动生成并展示进度，已有缓存不重复请求；失败时展示错误面板可重试，可复制或重新生成
 - 自动检测字幕不全：覆盖率过低时给出明确提醒
 - 支持复制全文、导出 SRT / TXT
 - 字幕结果本地缓存，刷新可跳过缓存重新拉取
@@ -81,13 +83,22 @@
 - 支持复制原文、导出 `.md`、排版预览并保存到 App 内「数据包」页
 - 数据包达到 4 份以上支持搜索
 
+### 音乐库与播放器
+
+- 从收藏夹视频卡片「加入音乐」收藏音频，进入底部 Tab「音乐库」
+- 自动分类过滤：按标题关键词、分区与时长（过短 / 超过 20 分钟 / 40 分钟、MV、发布会、纪录片、讲解分析类等）筛出可能适合听的音乐，并允许手动移入 / 移出
+- 分组浏览「全部歌曲 / 喜欢的音频 / 最近播放」，支持按标题、UP 主或 BV 号搜索
+- 播放全部、随机播放、列表循环、单曲循环，底部迷你播放条常驻显示并可回到播放页
+- 支持保存本地（导出 m4a 到下载目录）、删除本地缓存、批量移出音乐库 / 删除缓存，喜欢与最近播放记录保留
+- 播放页提供「查看字幕文稿」入口，可跳到字幕页；未缓存的音频按需下载
+
 ### 其他
 
 - 直接打开 B 站官方授权登录页，登录后自动校验并保存本机凭证
 - 收藏夹聚合分析
 - 本地图片磁盘缓存
 - 白底 + B 站粉极简视觉风格
-- 字幕 / 投稿缓存清理、默认分析条数等设置项
+- 字幕 / 投稿缓存清理、默认分析条数、ASR 设置等设置项；「关于」页版本号直接读取安装包（与 `pubspec.yaml` 单一来源）
 
 ## 技术栈
 
@@ -100,6 +111,7 @@
 - Android `MediaExtractor` / `MediaCodec`
 - Android `SpeechRecognizer`
 - SharedPreferences 本地存储
+- package_info_plus（运行期读取安装包版本号）
 
 ## 项目结构
 
@@ -114,6 +126,7 @@ lib/
     ├── ai_package/      # AI 借鉴数据包
     ├── favorites/       # 收藏夹
     ├── featured/        # 推荐与榜单
+    ├── music/           # 音乐库、自动分类与播放器
     └── settings/        # 设置
 
 android/                 # Android 工程与原生通道
@@ -187,6 +200,22 @@ flutter build apk --release --split-per-abi --dart-define-from-file=config.local
 
 首次使用 SenseVoice 本地转写时，App 会按需下载约 228 MB 的 int8 模型到应用私有目录（带断点续传与 SHA-256 校验），该模型不打进 APK。
 
+## 连续集成
+
+仓库内置 GitHub Actions（`.github/workflows/ci.yml`）：
+
+- Flutter 任务：`flutter pub get` → `flutter analyze` → `flutter test`
+- 中继任务：`node --check server.js` → `node --test server.test.js`
+
+本地等价命令：
+
+```bash
+flutter analyze
+flutter test
+node --check relay/aliyun/server.js
+node --test relay/aliyun/server.test.js
+```
+
 ## 部署自己的中继
 
 `relay/aliyun/` 提供可直接部署到阿里云函数计算（FC 3.0 Web 函数，Node.js 18+）的中继服务：
@@ -198,10 +227,11 @@ flutter build apk --release --split-per-abi --dart-define-from-file=config.local
    - `RELAY_APP_KEY`：设置后，无浏览器 Origin 的原生 App 请求必须携带 `x-relay-key` 请求头
    - `RATE_LIMIT_PER_MIN`：单 IP 每分钟请求上限，默认 180
    - `RATE_LIMIT_PER_DAY`：单 IP 每日请求上限，默认 5000
+   - `RELAY_CLIENT_IP_MODE`：限流与 AI 额度使用的客户端 IP 取值方式，`last`（默认，取 `X-Forwarded-For` 最右一跳）/ `first` / `socket`（忽略该头只用 TCP 源地址）
    - `DEBUG_TOKEN`：如需访问 `/debug/*` 调试接口则配置；默认情况下调试接口全部关闭
    - `ZHIPU_API_KEY`：仅在需要 `/ai/summary` 功能时配置
 
-中继只做只读转发与 B 站接口签名，不保存用户 Cookie；用户 Cookie 仅随单次请求透传，不落盘、不打日志。详细说明见 `relay/aliyun/README.md`。
+中继只做只读转发与 B 站接口签名，不保存用户 Cookie；用户 Cookie 仅随单次请求透传，不落盘、不打日志。`/bili/api/*` 与 `/bili/passport/*` 只放行 `server.js` 中白名单登记的精确接口路径（App 与网页工具实际用到的接口），其余路径返回 `403`，新增接口需同步登记白名单并补测试。详细说明见 `relay/aliyun/README.md`。
 
 ## 隐私与免责声明
 
@@ -217,8 +247,9 @@ flutter build apk --release --split-per-abi --dart-define-from-file=config.local
 - [ ] 增加更多本地 ASR 模型与语言支持
 - [ ] 支持字幕翻译、双语字幕导出
 - [ ] 优化弹幕筛选、关键词追踪与对比分析
-- [ ] 提供自托管中继部署文档与一键部署方案
-- [ ] 增加更多 UI 自动化测试
+- [x] 提供自托管中继部署文档（见 `relay/aliyun/README.md`）
+- [ ] 提供中继一键部署方案
+- [x] 增加更多 UI 自动化测试（设置页与字幕子组件 Widget 测试，CI 自动执行）
 
 ## 贡献
 

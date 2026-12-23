@@ -372,7 +372,7 @@ function fmtTs(sec) {
 
 async function aiSummaryHandler(req, res, url) {
   const json = (obj, status = 200) => sendJson(res, obj, status, req);
-  const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'unknown';
+  const ip = clientIp(req);
   const denied = aiAllow(ip);
   if (denied) return json({ code: -1, message: denied }, 429);
 
@@ -463,6 +463,45 @@ function readBody(req) {
 
 /* ================= 访问控制 ================= */
 
+// 接口白名单：只放行 App 与站点工具实际用到的 B 站接口，中继不再是可以访问
+// 任意 api.bilibili.com / passport.bilibili.com 路径的通用代理。
+// 新增接口时在这里登记，并同步更新 relay/aliyun/README.md。
+const API_ALLOWLIST = new Set([
+  'x/web-interface/nav',
+  'x/web-interface/card',
+  'x/web-interface/view',
+  'x/web-interface/wbi/view',
+  'x/web-interface/search/type',
+  'x/space/wbi/arc/search',
+  'x/space/wbi/acc/info',
+  'x/space/upstat',
+  'x/relation/stat',
+  'x/player/v2',
+  'x/player/wbi/v2',
+  'x/player/playurl',
+  'x/polymer/web-space/seasons_series_list',
+  'x/polymer/web-space/seasons_archives_list',
+  'x/series/archives',
+  'x/v3/fav/folder/created/list-all',
+  'x/v3/fav/resource/list',
+  'x/v2/dm/web/seg.so',
+]);
+const PASSPORT_ALLOWLIST = new Set([
+  'x/passport-login/web/qrcode/generate',
+  'x/passport-login/web/qrcode/poll',
+]);
+
+// 校验并规范化代理路径：不在白名单、或含编码/路径穿越等可疑形态时返回 null。
+function allowedProxyPath(kind, rawPath) {
+  if (typeof rawPath !== 'string' || !rawPath) return null;
+  let p = rawPath;
+  try { p = decodeURIComponent(rawPath); } catch (e) { return null; }
+  if (!/^[A-Za-z0-9._/-]+$/.test(p)) return null;
+  if (p.indexOf('..') !== -1 || p.indexOf('//') !== -1 || p.startsWith('/') || p.endsWith('/')) return null;
+  const set = kind === 'passport' ? PASSPORT_ALLOWLIST : API_ALLOWLIST;
+  return set.has(p) ? p : null;
+}
+
 // Origin 白名单：浏览器跨域请求必带 Origin 且无法伪造，可挡住其他网站热链中继；
 // curl 等非浏览器客户端可伪造该头，属残留风险（前端无秘密可言，此为合理强度）
 const ALLOWED_ORIGINS = ['https://jingw-ui.github.io', 'https://jingweb.me'];
@@ -474,6 +513,21 @@ const DEBUG_TOKEN = process.env.DEBUG_TOKEN || '';
 const RATE_LIMIT_PER_MIN = Number(process.env.RATE_LIMIT_PER_MIN || 180);
 const RATE_LIMIT_PER_DAY = Number(process.env.RATE_LIMIT_PER_DAY || 5000);
 const rateBuckets = new Map();
+
+// 客户端 IP 来源：last（默认，取 X-Forwarded-For 最右侧一跳，通常由网关追加）、
+// first（最左侧）或 socket（忽略该头，只用 TCP 源地址）。FC 网关若覆盖/追加
+// X-Forwarded-For，默认值即可；若原样透传客户端请求头，请改为 socket。
+const CLIENT_IP_MODE = (process.env.RELAY_CLIENT_IP_MODE || 'last').toLowerCase();
+const IP_LIKE_RE = /^[0-9a-fA-F:.]{3,45}$/;
+
+function clientIp(req) {
+  const sock = (req.socket && req.socket.remoteAddress) || 'unknown';
+  if (CLIENT_IP_MODE === 'socket') return sock;
+  const raw = String(req.headers['x-forwarded-for'] || '');
+  const parts = raw.split(',').map(s => s.trim()).filter(Boolean);
+  const pick = CLIENT_IP_MODE === 'first' ? parts[0] : parts[parts.length - 1];
+  return pick && IP_LIKE_RE.test(pick) ? pick : sock;
+}
 
 function originOk(req) {
   const o = req.headers.origin;
@@ -492,8 +546,7 @@ function clientOk(req) {
 
 function rateLimitOk(req) {
   if (!RATE_LIMIT_PER_MIN && !RATE_LIMIT_PER_DAY) return true;
-  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  const ip = fwd || (req.socket && req.socket.remoteAddress) || 'unknown';
+  const ip = clientIp(req);
   const now = Date.now();
   let b = rateBuckets.get(ip);
   if (!b || now - b.dayStart > 86400000) {
@@ -586,6 +639,9 @@ const server = http.createServer(async (req, res) => {
         return json({ code: -1, message: 'not found' }, 404);
       }
       const host = url.searchParams.get('host') || 'api.bilibili.com';
+      if (host !== 'api.bilibili.com' && host !== 'passport.bilibili.com') {
+        return json({ code: -1, message: 'host 不在调试白名单内' }, 403);
+      }
       try {
         const r = await bareFetch('https://' + host + '/x/web-interface/view?bvid=BV1GJ411x7h7');
         const j = await r.json();
@@ -638,11 +694,16 @@ const server = http.createServer(async (req, res) => {
     // ---- B 站 API / 登录接口透传 ----
     const m = url.pathname.match(/^\/bili\/(api|passport)\/(.+)$/);
     if (m) {
-      const host = m[1] === 'api' ? 'api.bilibili.com' : 'passport.bilibili.com';
+      const kind = m[1];
+      const upstreamPath = allowedProxyPath(kind, m[2]);
+      if (!upstreamPath) {
+        return json({ code: -1, message: '接口不在中继白名单内' }, 403);
+      }
+      const host = kind === 'api' ? 'api.bilibili.com' : 'passport.bilibili.com';
       await bootstrapFingerprint();
       const userCookie = req.headers['x-bili-cookie'] || '';
       const fullCookie = baseCookieString() + (userCookie ? '; ' + userCookie : '');
-      const upstream = 'https://' + host + '/' + m[2] + url.search;
+      const upstream = 'https://' + host + '/' + upstreamPath + url.search;
       const resp = await fetch(upstream, {
         headers: {
           'User-Agent': UPSTREAM_UA,
@@ -657,7 +718,7 @@ const server = http.createServer(async (req, res) => {
 
       // 二维码登录成功时，凭证通过 Set-Cookie 头下发（crossDomain URL 已不含 Cookie），
       // 转写进 JSON 体（bili_cookies 字段）交给前端
-      if (m[2].includes('qrcode/poll')) {
+      if (upstreamPath === 'x/passport-login/web/qrcode/poll') {
         let setCookies = [];
         try {
           if (typeof resp.headers.getSetCookie === 'function') setCookies = resp.headers.getSetCookie();
@@ -684,6 +745,17 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => {
-  console.log('bili-subtitle relay listening on port ' + PORT);
-});
+if (process.env.RELAY_NO_LISTEN !== '1') {
+  server.listen(PORT, () => {
+    console.log('bili-subtitle relay listening on port ' + PORT);
+  });
+}
+
+// 供单元测试导入；FC 运行时直接 `node server.js`，不受影响。
+module.exports = {
+  allowedProxyPath,
+  clientIp,
+  originOk,
+  clientOk,
+  rateLimitOk,
+};

@@ -13,6 +13,7 @@ import 'package:bili_benchmark/features/featured/presentation/widgets/featured_c
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -29,6 +30,13 @@ void main() {
 
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final SharedPreferences prefs = await SharedPreferences.getInstance();
+    PackageInfo.setMockInitialValues(
+      appName: 'UP主解析',
+      packageName: 'com.jingwui.bili_benchmark',
+      version: '9.9.9',
+      buildNumber: '1',
+      buildSignature: '',
+    );
 
     await tester.pumpWidget(
       ProviderScope(
@@ -101,12 +109,13 @@ void main() {
       scrollable: settingsScroll,
     );
     expect(find.text('ASR 设置'), findsOneWidget);
+    // 版本号来自 package_info_plus（单一来源 pubspec.yaml），不再写死在 Dart 代码里。
     await tester.scrollUntilVisible(
-      find.text('v1.9.21 · 个人自用 Android 版'),
+      find.text('v9.9.9 · 个人自用 Android 版'),
       220,
       scrollable: settingsScroll,
     );
-    expect(find.text('v1.9.21 · 个人自用 Android 版'), findsOneWidget);
+    expect(find.text('v9.9.9 · 个人自用 Android 版'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 1));
   });
@@ -148,9 +157,7 @@ void main() {
     expect(find.text('获赞'), findsOneWidget);
   });
 
-  testWidgets('收藏视频卡片提供字幕、弹幕分析与加入音乐快捷入口', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('收藏视频卡片提供字幕、弹幕分析与加入音乐快捷入口', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3.0;
     addTearDown(tester.view.reset);

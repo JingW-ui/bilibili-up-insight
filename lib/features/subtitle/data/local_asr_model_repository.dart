@@ -28,9 +28,9 @@ class LocalAsrPaths {
 /// 228 MB 的 SenseVoice int8 模型在首次使用「本地转字幕」时下载到应用私有目录，
 /// 校验大小与 SHA-256 后完全离线运行，不占用系统下载目录。
 class LocalAsrModelRepository {
-  LocalAsrModelRepository({Dio? dio}) : _dio = dio;
+  LocalAsrModelRepository({this.dio});
 
-  final Dio? _dio;
+  final Dio? dio;
 
   static const String modelFileName = 'model.int8.onnx';
   static const String modelPartName = 'model.int8.onnx.part';
@@ -219,8 +219,8 @@ class LocalAsrModelRepository {
     File part, {
     void Function(int received, int total)? onProgress,
   }) async {
-    final Dio dio =
-        _dio ??
+    final Dio client =
+        dio ??
         Dio(
           BaseOptions(
             connectTimeout: const Duration(seconds: 15),
@@ -238,7 +238,7 @@ class LocalAsrModelRepository {
       await part.delete();
       existing = 0;
     }
-    final Response<ResponseBody> res = await dio.get<ResponseBody>(
+    final Response<ResponseBody> res = await client.get<ResponseBody>(
       url,
       options: Options(
         responseType: ResponseType.stream,
