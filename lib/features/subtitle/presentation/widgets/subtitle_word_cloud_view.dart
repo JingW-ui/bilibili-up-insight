@@ -7,9 +7,9 @@ import '../../domain/subtitle_document.dart';
 import '../../domain/subtitle_word_cloud.dart';
 import 'word_cloud_view.dart';
 
-/// 词云分析视图：词云画布 + 高频词 Top 10 分布条。
-class SubtitleWordCloudView extends StatelessWidget {
-  const SubtitleWordCloudView({super.key, required this.doc});
+/// 词云区块：词云画布 + 高频词 Top 10 分布条，嵌入在风格分析末尾展示。
+class SubtitleWordCloudSection extends StatelessWidget {
+  const SubtitleWordCloudSection({super.key, required this.doc});
 
   final SubtitleDocument doc;
 
@@ -20,22 +20,17 @@ class SubtitleWordCloudView extends StatelessWidget {
       limit: 32,
     );
     if (words.isEmpty) {
-      return ListView(
-        key: const ValueKey<String>('subtitle-word-cloud-empty'),
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 30),
-        children: const <Widget>[
-          NoticePanel(
-            icon: Icons.text_fields_rounded,
-            text: '当前字幕有效文本太少，暂时无法生成词云。',
-          ),
-        ],
+      return const NoticePanel(
+        key: ValueKey<String>('subtitle-word-cloud-empty'),
+        icon: Icons.text_fields_rounded,
+        text: '当前字幕有效文本太少，暂时无法生成词云。',
       );
     }
     final int maxCount = words.first.count;
     final List<SubtitleWordFreq> top = words.take(10).toList();
-    return ListView(
+    return Column(
       key: const ValueKey<String>('subtitle-word-cloud'),
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 40),
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         InfoPanel(
           padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),

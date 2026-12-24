@@ -32,7 +32,6 @@ import 'widgets/subtitle_style_analysis_view.dart';
 import 'widgets/subtitle_text_views.dart';
 import 'widgets/subtitle_video_header.dart';
 import 'widgets/subtitle_view_mode.dart';
-import 'widgets/subtitle_word_cloud_view.dart';
 
 class SubtitleViewerPage extends ConsumerStatefulWidget {
   const SubtitleViewerPage({
@@ -132,6 +131,13 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
       ownerMid: source.ownerMid,
       cover: source.cover,
       play: source.play,
+      pubdate: source.pubdate,
+      danmaku: source.danmaku,
+      like: source.like,
+      coin: source.coin,
+      favorite: source.favorite,
+      comment: source.comment,
+      share: source.share,
       duration: source.duration,
       cid: source.cid,
       tracks: tracks,
@@ -1054,8 +1060,6 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
           play: _source?.play ?? 0,
           onCopyMetrics: _copyStyleMetrics,
         );
-      case SubtitleViewMode.wordCloud:
-        return SubtitleWordCloudView(doc: doc);
       case SubtitleViewMode.plain:
         return SubtitlePlainView(doc: doc);
       case SubtitleViewMode.timeline:

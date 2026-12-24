@@ -505,7 +505,7 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
                       const SectionHeader(
                         title: '近 30 天创作画像',
                         badge: '需登录',
-                        description: '更新间隔、时长分布、投稿日历、发布热区与标题高频词。',
+                        description: '登录后自动汇总近 30 天更新节奏、时长与播放表现。',
                       ),
                       const SizedBox(height: 12),
                       NoticePanel(
@@ -518,7 +518,7 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
                       const SectionHeader(
                         title: '近 30 天创作画像',
                         badge: '加载中',
-                        description: '正在翻页拉取投稿数据（近 30 天无更新会自动扩展），请稍候…',
+                        description: '正在翻页拉取投稿数据，汇总更新节奏与播放表现，请稍候…',
                       ),
                       const SizedBox(height: 12),
                       InfoPanel(
@@ -551,7 +551,7 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
                       const SectionHeader(
                         title: '近 30 天创作画像',
                         badge: '获取失败',
-                        description: '更新间隔、时长分布、投稿日历、发布热区与标题高频词。',
+                        description: '登录后自动汇总近 30 天更新节奏、时长与播放表现。',
                       ),
                       const SizedBox(height: 12),
                       NoticePanel(

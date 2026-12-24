@@ -63,6 +63,13 @@ class SubtitleSource {
     this.ownerMid = '',
     required this.cover,
     this.play = 0,
+    this.pubdate = 0,
+    this.danmaku = 0,
+    this.like = 0,
+    this.coin = 0,
+    this.favorite = 0,
+    this.comment = 0,
+    this.share = 0,
     required this.duration,
     required this.cid,
     required this.tracks,
@@ -74,9 +81,22 @@ class SubtitleSource {
   final String ownerMid;
   final String cover;
   final int play;
+
+  /// 视频发布时间（秒级时间戳），0 表示未知。
+  final int pubdate;
+  final int danmaku;
+  final int like;
+  final int coin;
+  final int favorite;
+  final int comment;
+  final int share;
   final int duration;
   final int cid;
   final List<SubtitleTrackOption> tracks;
+
+  /// 是否仍缺少播放/互动/发布时间的元数据，需要回源刷新。
+  bool get missingStats =>
+      pubdate <= 0 || (danmaku == 0 && like == 0 && comment == 0);
 
   SubtitleTrackOption? get preferredTrack {
     if (tracks.isEmpty) return null;
@@ -95,6 +115,13 @@ class SubtitleSource {
     'ownerMid': ownerMid,
     'cover': cover,
     'play': play,
+    'pubdate': pubdate,
+    'danmaku': danmaku,
+    'like': like,
+    'coin': coin,
+    'favorite': favorite,
+    'comment': comment,
+    'share': share,
     'duration': duration,
     'cid': cid,
     'tracks': tracks.map((SubtitleTrackOption t) => t.toJson()).toList(),
@@ -107,6 +134,13 @@ class SubtitleSource {
     ownerMid: '${j['ownerMid'] ?? ''}',
     cover: '${j['cover'] ?? ''}',
     play: (j['play'] as num?)?.toInt() ?? 0,
+    pubdate: (j['pubdate'] as num?)?.toInt() ?? 0,
+    danmaku: (j['danmaku'] as num?)?.toInt() ?? 0,
+    like: (j['like'] as num?)?.toInt() ?? 0,
+    coin: (j['coin'] as num?)?.toInt() ?? 0,
+    favorite: (j['favorite'] as num?)?.toInt() ?? 0,
+    comment: (j['comment'] as num?)?.toInt() ?? 0,
+    share: (j['share'] as num?)?.toInt() ?? 0,
     duration: (j['duration'] as num?)?.toInt() ?? 0,
     cid: (j['cid'] as num?)?.toInt() ?? 0,
     tracks: ((j['tracks'] as List<dynamic>?) ?? const <dynamic>[])

@@ -33,6 +33,7 @@ SubtitleSource _source(List<SubtitleTrackOption> tracks) => SubtitleSource(
   ownerMid: '12345',
   cover: '',
   play: 72000,
+  pubdate: DateTime(2026, 12, 20).millisecondsSinceEpoch ~/ 1000,
   duration: 12,
   cid: _cid,
   tracks: tracks,
@@ -101,7 +102,7 @@ void main() {
     expect(txts, 1);
   });
 
-  testWidgets('SubtitleModeTabs 展示六种模式并回调选中项', (WidgetTester tester) async {
+  testWidgets('SubtitleModeTabs 展示五种模式并移除词云入口', (WidgetTester tester) async {
     SubtitleViewMode? picked;
     await tester.pumpWidget(
       _wrap(
@@ -111,11 +112,13 @@ void main() {
         ),
       ),
     );
+    expect(SubtitleViewMode.values.length, 5);
     for (final SubtitleViewMode mode in SubtitleViewMode.values) {
       expect(find.text(mode.label), findsOneWidget);
     }
-    await tester.tap(find.text('词云分析'));
-    expect(picked, SubtitleViewMode.wordCloud);
+    expect(find.text('词云分析'), findsNothing);
+    await tester.tap(find.text('风格分析'));
+    expect(picked, SubtitleViewMode.style);
     await tester.tap(find.text('文稿模式'));
     expect(picked, SubtitleViewMode.script);
   });
@@ -160,6 +163,7 @@ void main() {
     expect(find.text('平行时空：第一章，前传'), findsOneWidget);
     expect(find.text('蓝飘飘fly'), findsOneWidget);
     expect(find.text('7.2万 播放 · 0:12'), findsOneWidget);
+    expect(find.text('2026-12-20 发布'), findsOneWidget);
     expect(find.text('中文'), findsOneWidget);
     expect(find.text('4 条 · 00:11'), findsOneWidget);
     expect(find.text('下载音频'), findsOneWidget);
@@ -328,14 +332,22 @@ void main() {
     expect(regenerates, 1);
   });
 
-  testWidgets('SubtitleStyleAnalysisView 展示指标并回传聚合结果', (
+  testWidgets('SubtitleStyleAnalysisView 展示指标并附带词云与高频词', (
     WidgetTester tester,
   ) async {
+    final SubtitleDocument doc = _doc(
+      cues: const <SubtitleCue>[
+        SubtitleCue(from: 0, to: 2, content: '人工智能正在改变世界'),
+        SubtitleCue(from: 2, to: 4, content: '人工智能也带来新的风险'),
+        SubtitleCue(from: 4, to: 6, content: '人工智能需要规范发展'),
+        SubtitleCue(from: 6, to: 8, content: '今天聊聊人工智能的未来'),
+      ],
+    );
     SubtitleAgg? copied;
     await tester.pumpWidget(
       _sized(
         SubtitleStyleAnalysisView(
-          doc: _doc(),
+          doc: doc,
           play: 72000,
           onCopyMetrics: (SubtitleAgg agg) => copied = agg,
         ),
@@ -348,28 +360,37 @@ void main() {
     expect(find.text('核心指标'), findsOneWidget);
     expect(find.text('字幕条数'), findsOneWidget);
     expect(find.textContaining('有效字幕时长'), findsOneWidget);
-
-    await tester.tap(find.text('复制'));
-    expect(copied, isNotNull);
-    expect(copied!.totalCues, 4);
-  });
-
-  testWidgets('SubtitleWordCloudView 展示词云与高频词', (WidgetTester tester) async {
-    final SubtitleDocument doc = _doc(
-      cues: const <SubtitleCue>[
-        SubtitleCue(from: 0, to: 2, content: '人工智能正在改变世界'),
-        SubtitleCue(from: 2, to: 4, content: '人工智能也带来新的风险'),
-        SubtitleCue(from: 4, to: 6, content: '人工智能需要规范发展'),
-        SubtitleCue(from: 6, to: 8, content: '今天聊聊人工智能的未来'),
-      ],
-    );
-    await tester.pumpWidget(_sized(SubtitleWordCloudView(doc: doc)));
     expect(
       find.byKey(const ValueKey<String>('subtitle-word-cloud')),
       findsOneWidget,
     );
     expect(find.text('字幕词云'), findsOneWidget);
     expect(find.textContaining('高频词 Top'), findsOneWidget);
+
+    await tester.tap(find.text('复制'));
+    expect(copied, isNotNull);
+    expect(copied!.totalCues, 4);
+  });
+
+  testWidgets('SubtitleWordCloudSection 在有效文本不足时展示提示', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      _sized(
+        SingleChildScrollView(
+          child: SubtitleWordCloudSection(
+            doc: _doc(cues: const <SubtitleCue>[
+              SubtitleCue(from: 0, to: 1, content: '嗯'),
+            ]),
+          ),
+        ),
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey<String>('subtitle-word-cloud-empty')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('暂时无法生成词云'), findsOneWidget);
   });
 
   testWidgets(

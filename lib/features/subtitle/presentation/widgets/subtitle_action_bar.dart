@@ -103,7 +103,7 @@ class SubtitleToolButton extends StatelessWidget {
   }
 }
 
-/// 六种查看模式的横向切换条。
+/// 五种查看模式的横向切换条。
 class SubtitleModeTabs extends StatelessWidget {
   const SubtitleModeTabs({
     super.key,

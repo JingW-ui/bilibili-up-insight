@@ -6,8 +6,9 @@ import '../../../benchmark/domain/subtitle_analysis.dart';
 import '../../../benchmark/presentation/widgets/bench_widgets.dart';
 import '../../domain/subtitle_document.dart';
 import '../../domain/subtitle_style_copy.dart';
+import 'subtitle_word_cloud_view.dart';
 
-/// 风格分析视图：字幕条数、字数分布、语速、字幕密度与条间停顿。
+/// 风格分析视图：字幕条数、字数分布、语速、字幕密度与条间停顿，末尾附字幕词云。
 class SubtitleStyleAnalysisView extends StatelessWidget {
   const SubtitleStyleAnalysisView({
     super.key,
@@ -140,6 +141,8 @@ class SubtitleStyleAnalysisView extends StatelessWidget {
             ],
           ),
         ),
+        const SizedBox(height: 12),
+        SubtitleWordCloudSection(doc: doc),
       ],
     );
   }

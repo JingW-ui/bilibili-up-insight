@@ -119,6 +119,17 @@ class SubtitleHeaderCard extends StatelessWidget {
                           ),
                         ],
                       ),
+                      if (source.pubdate > 0) ...<Widget>[
+                        const SizedBox(height: 2),
+                        Text(
+                          '${fmtDate(source.pubdate)} 发布',
+                          maxLines: 1,
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            color: AppColors.tertiary,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

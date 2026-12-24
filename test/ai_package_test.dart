@@ -137,13 +137,20 @@ void main() {
     final SharedPreferences prefs = await _prefsWith(<AiPack>[
       _pack('a', '影视飓风'),
     ]);
-    const LocalLibrary library = LocalLibrary(
+    final LocalLibrary library = LocalLibrary(
       videos: <SubtitleSource>[
         SubtitleSource(
           bvid: 'BV1test',
           title: '测试视频标题',
           owner: '测试 UP',
           cover: '',
+          play: 2632000,
+          pubdate: DateTime(2026, 12, 20).millisecondsSinceEpoch ~/ 1000,
+          danmaku: 20000,
+          like: 123000,
+          coin: 31000,
+          favorite: 45000,
+          comment: 5382,
           duration: 125,
           cid: 1,
           tracks: <SubtitleTrackOption>[
@@ -176,6 +183,13 @@ void main() {
     expect(find.text('已缓存音频'), findsOneWidget);
     expect(find.text('测试视频标题'), findsNWidgets(2));
     expect(find.textContaining('1 条字幕轨'), findsOneWidget);
+    expect(find.text('263.2万 播放'), findsOneWidget);
+    expect(find.text('弹幕 2万'), findsOneWidget);
+    expect(find.text('点赞 12.3万'), findsOneWidget);
+    expect(find.text('投币 3.1万'), findsOneWidget);
+    expect(find.text('收藏 4.5万'), findsOneWidget);
+    expect(find.text('评论 5382'), findsOneWidget);
+    expect(find.text('2026-12-20 发布'), findsOneWidget);
     expect(find.textContaining('2.0 MB'), findsOneWidget);
 
     await tester.tap(find.text('音频'));

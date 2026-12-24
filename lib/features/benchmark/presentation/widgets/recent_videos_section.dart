@@ -39,7 +39,7 @@ class RecentVideosSection extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         SizedBox(
-          height: 150,
+          height: 164,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
@@ -206,6 +206,17 @@ class _RecentVideoCard extends StatelessWidget {
                       color: AppColors.ink,
                       height: 1.35,
                     ),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  fmtDate(video.created),
+                  maxLines: 1,
+                  style: const TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.tertiary,
+                    height: 1.2,
                   ),
                 ),
               ],

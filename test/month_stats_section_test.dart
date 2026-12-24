@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('时长分布用饼图展示有投稿的分档，0 条分档不出现', (WidgetTester tester) async {
+  testWidgets('创作画像浓缩为两句话，不再展示 KPI 方块与饼图/日历/热力组件', (WidgetTester tester) async {
     final int now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final List<UpVideo> videos = <UpVideo>[
       for (int i = 0; i < 5; i++)
@@ -75,20 +75,41 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('时长分布'), findsOneWidget);
-    expect(find.byKey(const Key('duration_pie_chart')), findsOneWidget);
-    expect(find.text('条投稿'), findsOneWidget);
-    expect(find.text('投稿占比'), findsNothing);
-    expect(find.text('0 条'), findsNothing);
-    expect(find.textContaining('其余'), findsNothing);
-    expect(find.text('62.5%'), findsOneWidget);
-    expect(find.text('25%'), findsOneWidget);
-    expect(find.text('12.5%'), findsOneWidget);
-    expect(find.text('5 条 · 中位 460万'), findsOneWidget);
-    expect(find.text('2 条 · 中位 520万 · 样本少'), findsOneWidget);
-    expect(find.text('1 条 · 中位 300万 · 样本少'), findsOneWidget);
-    expect(find.textContaining('天有投稿'), findsOneWidget);
-    expect(find.text('发布时间热力'), findsOneWidget);
+    final Text tempo = tester.widget<Text>(
+      find.byKey(const Key('month_stats_tempo')),
+    );
+    final Text play = tester.widget<Text>(
+      find.byKey(const Key('month_stats_play')),
+    );
+    final String tempoText = tempo.data!;
+    final String playText = play.data!;
+
+    // 每段恰好一句话（只在结尾出现一个句号）。
+    expect('。'.allMatches(tempoText).length, 1);
+    expect(tempoText.endsWith('。'), isTrue);
+    expect('。'.allMatches(playText).length, 1);
+    expect(playText.endsWith('。'), isTrue);
+
+    // 第一句：更新节奏 + 时长结构。
+    expect(tempoText, contains('近 30 天更新 8 条'));
+    expect(tempoText, contains('前 30 天 0 条，本期新增'));
+    expect(tempoText, contains('约每周 1.9 条'));
+    expect(tempoText, contains('中位 1.0 天一条（最长断更 2.0 天）'));
+    expect(tempoText, contains('最近 1 天前更新'));
+    expect(tempoText, contains('平均时长 24 分 23 秒'));
+    expect(tempoText, contains('以 10–20 分钟（62.5%）和 20–60 分钟（25%）为主'));
+
+    // 第二句：播放与互动 + 发布时段 + 高频词。
+    expect(playText, contains('平均播放 455万（中位 475万、最高 540万）'));
+    expect(playText, contains('爆款 0 条、互动率 0.0%'));
+    expect(playText, contains('最常在'));
+
+    // 旧的密集组件全部移除。
+    expect(find.byKey(const Key('duration_pie_chart')), findsNothing);
+    expect(find.text('时长分布'), findsNothing);
+    expect(find.text('发布时间热力'), findsNothing);
+    expect(find.text('平均标题字数'), findsNothing);
+    expect(find.textContaining('条投稿'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

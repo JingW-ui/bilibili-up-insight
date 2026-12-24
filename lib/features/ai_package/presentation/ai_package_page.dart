@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/config/app_config.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/brand_logo.dart';
 import '../../../core/widgets/cached_image.dart';
 import '../../../core/widgets/video_card_actions.dart';
 import '../../subtitle/data/audio_download_repository.dart';
+import '../../subtitle/data/subtitle_extract_repository.dart';
 import '../../subtitle/domain/subtitle_document.dart';
 import '../../subtitle/presentation/audio_player_page.dart';
 import '../../subtitle/presentation/subtitle_viewer_page.dart';
@@ -26,6 +30,8 @@ class AiPackagePage extends ConsumerStatefulWidget {
 
 class _AiPackagePageState extends ConsumerState<AiPackagePage> {
   final TextEditingController _searchController = TextEditingController();
+  final Map<String, SubtitleSource> _liveSources = <String, SubtitleSource>{};
+  final Set<String> _refreshingBvids = <String>{};
   String _query = '';
   _LibFilter _filter = _LibFilter.all;
 
@@ -41,12 +47,52 @@ class _AiPackagePageState extends ConsumerState<AiPackagePage> {
   }
 
   Future<void> _reload() async {
+    _liveSources.clear();
+    _refreshingBvids.clear();
     ref.invalidate(localLibraryProvider);
     try {
       await ref.read(localLibraryProvider.future);
     } catch (_) {
       // 错误会在页面内提示，下拉刷新可重试。
     }
+  }
+
+  /// 旧缓存缺少播放/互动/发布时间时在后台补拉元数据，逐条回填到卡片。
+  void _scheduleStatsRefresh(List<SubtitleSource> videos) {
+    if (!AppConfig.hasRelay) return;
+    final List<SubtitleSource> stale = videos
+        .where(
+          (SubtitleSource v) =>
+              v.missingStats && !_refreshingBvids.contains(v.bvid),
+        )
+        .toList();
+    if (stale.isEmpty) return;
+    for (final SubtitleSource v in stale) {
+      _refreshingBvids.add(v.bvid);
+    }
+    unawaited(_refreshStats(stale));
+  }
+
+  Future<void> _refreshStats(List<SubtitleSource> stale) async {
+    final SubtitleExtractRepository repo = ref.read(
+      subtitleExtractRepositoryProvider,
+    );
+    int next = 0;
+    Future<void> worker() async {
+      while (mounted && next < stale.length) {
+        final SubtitleSource source = stale[next++];
+        final SubtitleSource? updated = await repo.refreshSourceStats(source);
+        if (!mounted) return;
+        if (updated != null) {
+          setState(() => _liveSources[updated.bvid] = updated);
+        }
+      }
+    }
+
+    final int workerCount = stale.length < 3 ? stale.length : 3;
+    await Future.wait<void>(
+      List<Future<void>>.generate(workerCount, (_) => worker()),
+    );
   }
 
   Future<void> _openVideo(SubtitleSource source) async {
@@ -126,6 +172,11 @@ class _AiPackagePageState extends ConsumerState<AiPackagePage> {
     final LocalLibrary library =
         libraryAsync.asData?.value ??
         const LocalLibrary(videos: <SubtitleSource>[], audios: <CachedAudio>[]);
+    if (libraryAsync.hasValue && library.videos.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _scheduleStatsRefresh(library.videos);
+      });
+    }
     final String q = _query.trim().toLowerCase();
     final List<AiPack> packs = q.isEmpty
         ? all
@@ -133,9 +184,12 @@ class _AiPackagePageState extends ConsumerState<AiPackagePage> {
             return p.upName.toLowerCase().contains(q) ||
                 p.markdown.toLowerCase().contains(q);
           }).toList();
+    final List<SubtitleSource> allVideos = library.videos
+        .map((SubtitleSource v) => _liveSources[v.bvid] ?? v)
+        .toList();
     final List<SubtitleSource> videos = q.isEmpty
-        ? library.videos
-        : library.videos.where((SubtitleSource v) {
+        ? allVideos
+        : allVideos.where((SubtitleSource v) {
             return v.title.toLowerCase().contains(q) ||
                 v.owner.toLowerCase().contains(q) ||
                 v.bvid.toLowerCase().contains(q);
@@ -545,6 +599,8 @@ class _VideoCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 6),
+              _VideoStats(source: source),
+              const SizedBox(height: 4),
               VideoCardActions(
                 bvid: source.bvid,
                 title: title,
@@ -575,6 +631,52 @@ class _CoverPlaceholder extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 视频卡片数据行：播放、互动（弹幕/点赞/投币/收藏/评论）与发布日期。
+class _VideoStats extends StatelessWidget {
+  const _VideoStats({required this.source});
+
+  final SubtitleSource source;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<Widget> items = <Widget>[
+      if (source.play > 0)
+        _stat(Icons.play_arrow_rounded, '${fmtCount(source.play)} 播放'),
+      if (source.danmaku > 0) _text('弹幕 ${fmtCount(source.danmaku)}'),
+      if (source.like > 0) _text('点赞 ${fmtCount(source.like)}'),
+      if (source.coin > 0) _text('投币 ${fmtCount(source.coin)}'),
+      if (source.favorite > 0) _text('收藏 ${fmtCount(source.favorite)}'),
+      if (source.comment > 0) _text('评论 ${fmtCount(source.comment)}'),
+      if (source.pubdate > 0) _text('${fmtDate(source.pubdate)} 发布'),
+    ];
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Wrap(
+      spacing: 10,
+      runSpacing: 3,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: items,
+    );
+  }
+
+  Widget _stat(IconData icon, String label) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: <Widget>[
+      Icon(icon, size: 12, color: AppColors.tertiary),
+      const SizedBox(width: 2),
+      _text(label),
+    ],
+  );
+
+  Widget _text(String label) => Text(
+    label,
+    style: const TextStyle(
+      fontSize: 10.5,
+      fontWeight: FontWeight.w600,
+      color: AppColors.tertiary,
+    ),
+  );
 }
 
 class _AudioCard extends StatelessWidget {

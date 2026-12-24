@@ -229,12 +229,74 @@ class SubtitleExtractRepository {
           : '${owner['mid'] ?? ''}'.trim(),
       cover: picUrl(data['pic']),
       play: (stat['view'] as num?)?.toInt() ?? 0,
+      pubdate:
+          (data['pubdate'] as num?)?.toInt() ??
+          (data['ctime'] as num?)?.toInt() ??
+          0,
+      danmaku: (stat['danmaku'] as num?)?.toInt() ?? 0,
+      like: (stat['like'] as num?)?.toInt() ?? 0,
+      coin: (stat['coin'] as num?)?.toInt() ?? 0,
+      favorite: (stat['favorite'] as num?)?.toInt() ?? 0,
+      comment: (stat['reply'] as num?)?.toInt() ?? 0,
+      share: (stat['share'] as num?)?.toInt() ?? 0,
       duration: (data['duration'] as num?)?.toInt() ?? 0,
       cid: cid,
       tracks: tracks,
     );
     await _saveSource(source);
     return source;
+  }
+
+  /// 只刷新播放/互动/发布时间等元数据，保留已有的字幕轨缓存。
+  /// 供「AI 借鉴数据包」为旧缓存补全统计信息，失败时返回 null 不阻塞页面。
+  Future<SubtitleSource?> refreshSourceStats(SubtitleSource source) async {
+    try {
+      final Map<String, dynamic> view = await _signedGetRaw(
+        'x/web-interface/wbi/view',
+        'x/web-interface/view',
+        <String, dynamic>{'bvid': source.bvid},
+        auth: true,
+      );
+      final int code = (view['code'] as num?)?.toInt() ?? -1;
+      if (code != 0 || view['data'] is! Map) return null;
+      final Map<String, dynamic> data = Map<String, dynamic>.from(
+        view['data'] as Map,
+      );
+      final Map<String, dynamic> owner = Map<String, dynamic>.from(
+        data['owner'] as Map? ?? const <String, dynamic>{},
+      );
+      final Map<String, dynamic> stat = Map<String, dynamic>.from(
+        data['stat'] as Map? ?? const <String, dynamic>{},
+      );
+      final int mid = (owner['mid'] as num?)?.toInt() ?? 0;
+      final SubtitleSource updated = SubtitleSource(
+        bvid: source.bvid,
+        title: '${data['title'] ?? source.title}'.trim(),
+        owner: '${owner['name'] ?? source.owner}'.trim(),
+        ownerMid: mid > 0 ? '$mid' : source.ownerMid,
+        cover: picUrl(data['pic']).isEmpty
+            ? source.cover
+            : picUrl(data['pic']),
+        play: (stat['view'] as num?)?.toInt() ?? source.play,
+        pubdate:
+            (data['pubdate'] as num?)?.toInt() ??
+            (data['ctime'] as num?)?.toInt() ??
+            source.pubdate,
+        danmaku: (stat['danmaku'] as num?)?.toInt() ?? source.danmaku,
+        like: (stat['like'] as num?)?.toInt() ?? source.like,
+        coin: (stat['coin'] as num?)?.toInt() ?? source.coin,
+        favorite: (stat['favorite'] as num?)?.toInt() ?? source.favorite,
+        comment: (stat['reply'] as num?)?.toInt() ?? source.comment,
+        share: (stat['share'] as num?)?.toInt() ?? source.share,
+        duration: (data['duration'] as num?)?.toInt() ?? source.duration,
+        cid: source.cid,
+        tracks: source.tracks,
+      );
+      await _saveSource(updated);
+      return updated;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 保存本地转写字幕，并把本地字幕轨合并进视频信息缓存。
@@ -262,6 +324,13 @@ class SubtitleExtractRepository {
         ownerMid: source.ownerMid,
         cover: source.cover,
         play: source.play,
+        pubdate: source.pubdate,
+        danmaku: source.danmaku,
+        like: source.like,
+        coin: source.coin,
+        favorite: source.favorite,
+        comment: source.comment,
+        share: source.share,
         duration: source.duration,
         cid: source.cid,
         tracks: tracks,

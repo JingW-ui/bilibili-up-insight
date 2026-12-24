@@ -14,7 +14,7 @@ void main() {
       bvid: 'BV1test',
       title: '我们拍到了蓝鲸！',
       pic: '',
-      created: 1700000000,
+      created: DateTime(2024, 5, 1).millisecondsSinceEpoch ~/ 1000,
       length: 166,
       play: 2699000,
       danmaku: 2179,
@@ -42,6 +42,7 @@ void main() {
     expect(find.text('269.9万'), findsOneWidget);
     expect(find.text('2179'), findsOneWidget);
     expect(find.text('2:46'), findsOneWidget);
+    expect(find.text('2024-05-01'), findsOneWidget);
     expect(find.textContaining('4383'), findsNothing);
     expect(find.textContaining('评 '), findsNothing);
     expect(tester.takeException(), isNull);
