@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_colors.dart';
@@ -7,9 +8,9 @@ import '../../../../core/widgets/video_card_actions.dart';
 import '../../domain/cover_copy_text.dart';
 import '../../domain/up_video.dart';
 import '../../../../core/widgets/cached_image.dart';
-import 'copy_action_button.dart';
 
-/// 最近 10 条投稿的紧凑横向卡片条：封面/标题打开 B 站原视频，底部可直达字幕、弹幕分析或加入音乐库。
+/// 最近 10 条投稿的紧凑横向卡片条：封面/标题打开 B 站原视频，底部可直达字幕、弹幕分析，
+/// 复制封面/标题与加入音乐收在「更多」菜单。
 class RecentVideosSection extends StatelessWidget {
   const RecentVideosSection({super.key, required this.videos});
 
@@ -41,7 +42,7 @@ class RecentVideosSection extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         SizedBox(
-          height: 190,
+          height: 164,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
@@ -67,6 +68,20 @@ class _RecentVideoCard extends StatelessWidget {
   void _openVideo() {
     if (video.bvid.isEmpty) return;
     openBilibiliVideo(video.bvid);
+  }
+
+  Future<void> _copyText(
+    BuildContext context,
+    String raw,
+    String message,
+  ) async {
+    final String text = raw.trim();
+    if (text.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -224,33 +239,46 @@ class _RecentVideoCard extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 2),
-          Row(
-            children: <Widget>[
-              CopyActionButton(
-                dense: true,
-                label: '复制封面',
-                icon: Icons.image_outlined,
-                enabled: video.pic.trim().isNotEmpty,
-                buildText: () => buildCoverLinksText(<String>[video.pic]),
-              ),
-              const SizedBox(width: 4),
-              CopyActionButton(
-                dense: true,
-                label: '复制标题',
-                icon: Icons.title_rounded,
-                enabled: video.title.trim().isNotEmpty,
-                buildText: () => buildTitlesText(<String>[video.title]),
-              ),
-            ],
-          ),
-          const SizedBox(height: 1),
+          const SizedBox(height: 4),
           VideoCardActions(
             compact: true,
+            collapseSecondary: true,
+            keepDanmaku: true,
             bvid: video.bvid,
             title: video.title,
             cover: video.pic,
             durationSec: video.length,
+            extraMenuActions: <VideoCardMenuAction>[
+              VideoCardMenuAction(
+                label: '复制给 AI（标题 + 封面）',
+                icon: Icons.auto_awesome_rounded,
+                onTap: () => _copyText(
+                  context,
+                  buildCoverTitlePairsText(<({String title, String pic})>[
+                    (title: video.title, pic: video.pic),
+                  ], numbered: false),
+                  '已复制标题与封面',
+                ),
+              ),
+              VideoCardMenuAction(
+                label: '复制封面链接',
+                icon: Icons.image_outlined,
+                onTap: () => _copyText(
+                  context,
+                  buildCoverLinksText(<String>[video.pic]),
+                  '已复制封面链接',
+                ),
+              ),
+              VideoCardMenuAction(
+                label: '复制标题',
+                icon: Icons.title_rounded,
+                onTap: () => _copyText(
+                  context,
+                  buildTitlesText(<String>[video.title]),
+                  '已复制标题',
+                ),
+              ),
+            ],
           ),
         ],
       ),

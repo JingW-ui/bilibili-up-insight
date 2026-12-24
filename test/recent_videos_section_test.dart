@@ -45,8 +45,20 @@ void main() {
     expect(find.text('2024-05-01'), findsOneWidget);
     expect(find.textContaining('4383'), findsNothing);
     expect(find.textContaining('评 '), findsNothing);
-    expect(find.text('复制封面'), findsOneWidget);
+    expect(find.text('复制封面'), findsNothing);
+    expect(find.text('复制标题'), findsNothing);
+    expect(find.text('字幕'), findsOneWidget);
+    expect(find.text('弹幕'), findsOneWidget);
+    expect(find.text('更多'), findsOneWidget);
+
+    await tester.tap(find.text('更多'));
+    await tester.pumpAndSettle();
+    expect(find.text('单集操作'), findsOneWidget);
+    expect(find.text('复制给 AI（标题 + 封面）'), findsOneWidget);
+    expect(find.text('复制封面链接'), findsOneWidget);
     expect(find.text('复制标题'), findsOneWidget);
+    expect(find.text('加入音乐'), findsOneWidget);
+    expect(find.text('弹幕分析'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }
