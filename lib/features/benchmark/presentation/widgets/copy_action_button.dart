@@ -25,7 +25,7 @@ class CopyActionButton extends StatefulWidget {
   /// 卡片内/列表项内的紧凑样式。
   final bool dense;
 
-  /// 浅粉底胶囊样式，用于合集顶部的批量复制按钮。
+  /// 合集顶部操作条的等宽样式：无底色、居中，由外部容器统一提供浅灰背景。
   final bool emphasized;
   final bool enabled;
   final ValueChanged<String>? onCopied;
@@ -63,12 +63,12 @@ class _CopyActionButtonState extends State<CopyActionButton> {
     final bool active = _copied;
     final Color fg = active
         ? AppColors.pinkDark
-        : (widget.emphasized ? AppColors.pinkDark : AppColors.muted);
+        : (widget.emphasized ? AppColors.ink : AppColors.muted);
     final Color iconColor = active
         ? AppColors.pinkDark
-        : (widget.emphasized ? AppColors.pinkDark : AppColors.tertiary);
-    final double iconSize = widget.dense ? 12 : 15;
-    final double fontSize = widget.dense ? 10 : 11.5;
+        : (widget.emphasized ? AppColors.muted : AppColors.tertiary);
+    final double iconSize = widget.dense ? 12 : (widget.emphasized ? 14 : 15);
+    final double fontSize = widget.dense ? 10 : (widget.emphasized ? 11 : 11.5);
     final Widget content = Row(
       mainAxisSize: widget.emphasized ? MainAxisSize.max : MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.center,
@@ -98,16 +98,16 @@ class _CopyActionButtonState extends State<CopyActionButton> {
       return Opacity(
         opacity: widget.enabled ? 1 : 0.4,
         child: Material(
-          color: AppColors.pinkSoft,
-          borderRadius: BorderRadius.circular(100),
+          color: Colors.transparent,
           child: InkWell(
             onTap: widget.enabled ? _copy : null,
-            borderRadius: BorderRadius.circular(100),
-            child: Container(
-              height: 38,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              alignment: Alignment.center,
-              child: content,
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              height: 42,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: content,
+              ),
             ),
           ),
         ),

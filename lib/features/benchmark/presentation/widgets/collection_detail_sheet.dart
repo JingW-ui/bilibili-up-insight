@@ -148,132 +148,135 @@ class _CollectionDetailSheetState extends ConsumerState<CollectionDetailSheet> {
                     physics: const BouncingScrollPhysics(),
                     children: <Widget>[
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: <Widget>[
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: c.isSeason
-                                  ? AppColors.pinkSoft
-                                  : AppColors.surfaceSoft,
-                              borderRadius: BorderRadius.circular(100),
-                            ),
-                            child: Text(
-                              c.typeLabel,
-                              style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                color: AppColors.pinkDark,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '共 ${c.total} 集',
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              color: AppColors.tertiary,
+                          _CollectionCover(cover: c.cover),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Row(
+                                  children: <Widget>[
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: c.isSeason
+                                            ? AppColors.pinkSoft
+                                            : AppColors.surfaceSoft,
+                                        borderRadius: BorderRadius.circular(
+                                          100,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        c.typeLabel,
+                                        style: TextStyle(
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: c.isSeason
+                                              ? AppColors.pinkDark
+                                              : AppColors.muted,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '共 ${c.total} 集',
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        color: AppColors.tertiary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  c.name,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w900,
+                                    color: AppColors.ink,
+                                    height: 1.3,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  '播放 ${fmtCount(totalPlay)} · 均长 ${fmtDuration(avgDur)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    color: AppColors.tertiary,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        c.name,
-                        style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w900,
-                          color: AppColors.ink,
-                          height: 1.3,
-                        ),
                       ),
                       const SizedBox(height: 14),
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: _Summary(
-                              label: '已加载',
-                              value: '${items.length} 集',
-                            ),
-                          ),
-                          Expanded(
-                            child: _Summary(
-                              label: '累计播放',
-                              value: fmtCount(totalPlay),
-                            ),
-                          ),
-                          Expanded(
-                            child: _Summary(
-                              label: '单集均长',
-                              value: fmtDuration(avgDur),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: CopyActionButton(
-                              emphasized: true,
-                              label: '复制全部封面链接',
-                              icon: Icons.image_outlined,
-                              enabled: items.any(
-                                (CollectionItem e) => e.pic.trim().isNotEmpty,
-                              ),
-                              buildText: () => buildCoverLinksText(
-                                items.map((CollectionItem e) => e.pic),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: CopyActionButton(
-                              emphasized: true,
-                              label: '复制全部标题',
-                              icon: Icons.title_rounded,
-                              enabled: items.any(
-                                (CollectionItem e) => e.title.trim().isNotEmpty,
-                              ),
-                              buildText: () => buildTitlesText(
-                                items.map((CollectionItem e) => e.title),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        '复制后可直接粘贴给 AI，让它分析这一组合集的封面与标题特征。',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          color: AppColors.tertiary,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      SizedBox(
+                      Container(
                         height: 42,
-                        child: FilledButton.icon(
-                          onPressed: items.isEmpty
-                              ? null
-                              : () {
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceSoft,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: CopyActionButton(
+                                emphasized: true,
+                                label: '复制封面链接',
+                                icon: Icons.image_outlined,
+                                enabled: items.any(
+                                  (CollectionItem e) => e.pic.trim().isNotEmpty,
+                                ),
+                                buildText: () => buildCoverLinksText(
+                                  items.map((CollectionItem e) => e.pic),
+                                ),
+                              ),
+                            ),
+                            Container(
+                              width: 1,
+                              height: 16,
+                              color: AppColors.borderSoft,
+                            ),
+                            Expanded(
+                              child: CopyActionButton(
+                                emphasized: true,
+                                label: '复制全部标题',
+                                icon: Icons.title_rounded,
+                                enabled: items.any(
+                                  (CollectionItem e) =>
+                                      e.title.trim().isNotEmpty,
+                                ),
+                                buildText: () => buildTitlesText(
+                                  items.map((CollectionItem e) => e.title),
+                                ),
+                              ),
+                            ),
+                            Container(
+                              width: 1,
+                              height: 16,
+                              color: AppColors.borderSoft,
+                            ),
+                            Expanded(
+                              child: _SheetActionButton(
+                                label: '分析字幕',
+                                icon: Icons.subtitles_rounded,
+                                enabled: items.isNotEmpty,
+                                onTap: () {
                                   widget.onUseForSubtitles(c, items);
                                   Navigator.of(context).pop();
                                 },
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AppColors.pink,
-                            foregroundColor: Colors.white,
-                            shape: const StadiumBorder(),
-                            textStyle: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
+                              ),
                             ),
-                            elevation: 0,
-                          ),
-                          icon: const Icon(Icons.subtitles_rounded, size: 17),
-                          label: const Text('用这个合集分析字幕'),
+                          ],
                         ),
                       ),
                       const SizedBox(height: 14),
@@ -436,30 +439,96 @@ class _CollectionDetailSheetState extends ConsumerState<CollectionDetailSheet> {
   }
 }
 
-class _Summary extends StatelessWidget {
-  const _Summary({required this.label, required this.value});
-  final String label;
-  final String value;
+class _CollectionCover extends StatelessWidget {
+  const _CollectionCover({required this.cover});
+
+  final String cover;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w900,
-            color: AppColors.ink,
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: SizedBox(
+        width: 118,
+        height: 66,
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            const ColoredBox(color: Color(0xFFE7ECF0)),
+            if (cover.isNotEmpty)
+              CachedImage(
+                cover,
+                fit: BoxFit.cover,
+                cacheWidth: 360,
+                errorBuilder: (BuildContext context, Object e, StackTrace? s) =>
+                    const Icon(
+                      Icons.video_library_outlined,
+                      size: 22,
+                      color: AppColors.tertiary,
+                    ),
+              )
+            else
+              const Icon(
+                Icons.video_library_outlined,
+                size: 22,
+                color: AppColors.tertiary,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SheetActionButton extends StatelessWidget {
+  const _SheetActionButton({
+    required this.label,
+    required this.icon,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Opacity(
+      opacity: enabled ? 1 : 0.4,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: enabled ? onTap : null,
+          borderRadius: BorderRadius.circular(10),
+          child: SizedBox(
+            height: 42,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  Icon(icon, size: 14, color: AppColors.muted),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
-        const SizedBox(height: 2),
-        Text(
-          label,
-          style: const TextStyle(fontSize: 10.5, color: AppColors.tertiary),
-        ),
-      ],
+      ),
     );
   }
 }
