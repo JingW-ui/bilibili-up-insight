@@ -9,10 +9,26 @@ import '../../features/music/domain/music_track.dart';
 import '../network/relay_client.dart';
 import '../theme/app_colors.dart';
 
+/// 收进「更多」菜单里的自定义操作。
+class VideoCardMenuAction {
+  const VideoCardMenuAction({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback? onTap;
+}
+
 /// 视频卡片底部统一的快捷操作：字幕分析、弹幕分析、加入音乐。
 ///
 /// 加入音乐不要求先下载音频：先解析 bvid 对应的 cid 写入音乐库，
 /// 真正播放时再由播放器按需缓存音频。
+///
+/// 传 `collapseSecondary: true` 时只保留「字幕」快捷入口，弹幕、音乐与
+/// `extraMenuActions` 一起收进右侧「更多」菜单，适合信息密集的合集列表。
 class VideoCardActions extends ConsumerStatefulWidget {
   const VideoCardActions({
     super.key,
@@ -24,6 +40,8 @@ class VideoCardActions extends ConsumerStatefulWidget {
     this.compact = false,
     this.inSheet = false,
     this.onNavigate,
+    this.collapseSecondary = false,
+    this.extraMenuActions = const <VideoCardMenuAction>[],
   });
 
   final String bvid;
@@ -38,6 +56,8 @@ class VideoCardActions extends ConsumerStatefulWidget {
   /// 在底部弹层里时，成功反馈依靠按钮状态变化，避免 SnackBar 被弹层遮住。
   final bool inSheet;
   final void Function(BuildContext context, String location)? onNavigate;
+  final bool collapseSecondary;
+  final List<VideoCardMenuAction> extraMenuActions;
 
   @override
   ConsumerState<VideoCardActions> createState() => _VideoCardActionsState();
@@ -103,9 +123,7 @@ class _VideoCardActionsState extends ConsumerState<VideoCardActions> {
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
         title: const Text('看起来不是音乐'),
-        content: Text(
-          '「$name」更像$reason，不太适合当作歌曲播放。\n\n仍然要手动加入音乐库吗？',
-        ),
+        content: Text('「$name」更像$reason，不太适合当作歌曲播放。\n\n仍然要手动加入音乐库吗？'),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -206,6 +224,107 @@ class _VideoCardActionsState extends ConsumerState<VideoCardActions> {
     );
   }
 
+  Future<void> _showMoreMenu(bool added) async {
+    final String title = widget.title.trim();
+    final String query = Uri(
+      queryParameters: <String, String>{if (title.isNotEmpty) 'title': title},
+    ).query;
+    final String suffix = query.isEmpty ? '' : '?$query';
+    final bool enabled = _enabled;
+    final List<VideoCardMenuAction> actions = <VideoCardMenuAction>[
+      ...widget.extraMenuActions,
+      VideoCardMenuAction(
+        label: '弹幕分析',
+        icon: Icons.forum_outlined,
+        onTap: enabled ? () => _go('/danmaku/${widget.bvid}$suffix') : null,
+      ),
+      VideoCardMenuAction(
+        label: added ? '已在音乐库' : '加入音乐',
+        icon: added ? Icons.check_circle_rounded : Icons.library_music_outlined,
+        onTap: added || _adding ? null : _addToMusic,
+      ),
+    ];
+    final VideoCardMenuAction? picked =
+        await showModalBottomSheet<VideoCardMenuAction>(
+          context: context,
+          backgroundColor: Colors.transparent,
+          builder: (BuildContext sheetContext) => Container(
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: AppColors.borderSoft,
+                        borderRadius: BorderRadius.circular(100),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '单集操作',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.ink,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    for (final VideoCardMenuAction action in actions)
+                      Opacity(
+                        opacity: action.onTap == null ? 0.42 : 1,
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            onTap: action.onTap == null
+                                ? null
+                                : () => Navigator.of(sheetContext).pop(action),
+                            borderRadius: BorderRadius.circular(10),
+                            child: SizedBox(
+                              height: 46,
+                              child: Row(
+                                children: <Widget>[
+                                  Icon(
+                                    action.icon,
+                                    size: 18,
+                                    color: AppColors.tertiary,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Text(
+                                    action.label,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.ink,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+    if (!mounted) return;
+    picked?.onTap?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool added = ref.watch(
@@ -246,6 +365,21 @@ class _VideoCardActionsState extends ConsumerState<VideoCardActions> {
       onTap: _adding ? null : _addToMusic,
     );
     final double gap = widget.compact ? 4 : 8;
+    if (widget.collapseSecondary) {
+      final Widget more = _action(
+        icon: Icons.more_horiz_rounded,
+        label: '更多',
+        onTap: enabled ? () => _showMoreMenu(added) : null,
+      );
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          subtitle,
+          SizedBox(width: gap),
+          more,
+        ],
+      );
+    }
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[

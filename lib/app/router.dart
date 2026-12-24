@@ -1,9 +1,11 @@
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../features/ai_package/presentation/ai_package_page.dart';
+import '../features/benchmark/domain/collection.dart';
 import '../features/benchmark/presentation/benchmark_page.dart';
+import '../features/benchmark/presentation/collection_detail_page.dart';
 import '../features/danmaku/presentation/danmaku_analysis_page.dart';
 import '../features/favorites/presentation/favorites_folder_page.dart';
 import '../features/favorites/presentation/favorites_page.dart';
@@ -81,6 +83,22 @@ GoRouter createAppRouter() {
           return DanmakuAnalysisPage(
             bvid: state.pathParameters['bvid'] ?? '',
             initialTitle: state.uri.queryParameters['title'] ?? '',
+          );
+        },
+      ),
+      GoRoute(
+        path: '/up/:mid/collection',
+        builder: (BuildContext context, GoRouterState state) {
+          final Object? extra = state.extra;
+          if (extra is! CollectionInfo) {
+            return Scaffold(
+              appBar: AppBar(title: const Text('合集详情')),
+              body: const Center(child: Text('合集信息已失效，请返回重试')),
+            );
+          }
+          return CollectionDetailPage(
+            mid: state.pathParameters['mid'] ?? '',
+            collection: extra,
           );
         },
       ),

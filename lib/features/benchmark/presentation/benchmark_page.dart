@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/auth/auth_state.dart';
@@ -20,8 +21,8 @@ import '../domain/month_stats.dart';
 import '../domain/subtitle_analysis.dart';
 import '../domain/up_profile.dart';
 import '../domain/up_video.dart';
+import 'collection_detail_page.dart';
 import 'widgets/bench_widgets.dart';
-import 'widgets/collection_detail_sheet.dart';
 import 'widgets/collection_picker_sheet.dart';
 import 'widgets/collections_section.dart';
 import 'widgets/month_stats_section.dart';
@@ -58,11 +59,20 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
   CollectionInfo? _scopeCollection;
   List<CollectionItem>? _scopeCollectionItems;
 
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _subtitleAnchorKey = GlobalKey();
+
   @override
   void initState() {
     super.initState();
     _analysis = ref.read(subtitleRepositoryProvider).loadAnalysis(widget.mid);
     WidgetsBinding.instance.addPostFrameCallback((_) => _bootstrap());
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
   }
 
   void _bootstrap() {
@@ -100,8 +110,6 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
       _collections = const <CollectionInfo>[];
       _collectionsError = '';
       _extrasError = '';
-      _scopeCollection = null;
-      _scopeCollectionItems = null;
       _subMessage = '';
       _analysis = ref.read(subtitleRepositoryProvider).loadAnalysis(widget.mid);
     });
@@ -215,28 +223,40 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
 
   void _applyCollectionScope(
     CollectionInfo collection,
-    List<CollectionItem> items,
-  ) {
+    List<CollectionItem> items, {
+    bool autoStart = false,
+  }) {
     if (!mounted) return;
     setState(() {
       _scopeCollection = collection;
       _scopeCollectionItems = items;
       _subMessage = '';
     });
-    _toast('已选择合集《${collection.name}》，共 ${items.length} 集，点击「开始分析字幕」');
+    if (!autoStart) {
+      _toast('已选择合集《${collection.name}》，共 ${items.length} 集，点击「开始分析字幕」');
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final BuildContext? target = _subtitleAnchorKey.currentContext;
+      if (target != null) {
+        await Scrollable.ensureVisible(
+          target,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+          alignment: 0.06,
+        );
+      }
+      if (!mounted) return;
+      await _startSubtitleAnalysis();
+    });
   }
 
-  void _openCollection(CollectionInfo c) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (BuildContext context) => CollectionDetailSheet(
-        mid: widget.mid,
-        collection: c,
-        onUseForSubtitles: _applyCollectionScope,
-      ),
-    );
+  Future<void> _openCollection(CollectionInfo c) async {
+    final CollectionDetailResult? result = await context
+        .push<CollectionDetailResult>('/up/${widget.mid}/collection', extra: c);
+    if (!mounted || result == null) return;
+    _applyCollectionScope(result.collection, result.items, autoStart: true);
   }
 
   void _openCollectionPicker() {
@@ -469,6 +489,7 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
       body: SafeArea(
         top: false,
         child: CustomScrollView(
+          controller: _scrollController,
           physics: const BouncingScrollPhysics(
             parent: AlwaysScrollableScrollPhysics(),
           ),
@@ -593,6 +614,7 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
                     const SizedBox(height: 26),
 
                     // 字幕风格分析
+                    SizedBox(key: _subtitleAnchorKey, height: 0),
                     SubtitleSection(
                       loggedIn: auth.isLoggedIn,
                       videos: _videos?.videos ?? const <UpVideo>[],

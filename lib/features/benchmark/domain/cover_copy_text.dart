@@ -22,3 +22,27 @@ String buildTitlesText(Iterable<String> titles) {
   }
   return lines.join('\n');
 }
+
+/// 把标题和封面链接按集配对，适合直接粘贴给 AI 分析合集封面风格。
+///
+/// 默认带序号；单条复制时可传 `numbered: false`。相邻两条之间空一行，
+/// 避免 AI 把上一条的链接和下一条的标题错配。
+String buildCoverTitlePairsText(
+  Iterable<({String title, String pic})> items, {
+  bool numbered = true,
+}) {
+  final List<String> blocks = <String>[];
+  int index = 0;
+  for (final ({String title, String pic}) item in items) {
+    final String title = item.title.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final String url = picUrl(item.pic).trim();
+    if (title.isEmpty && url.isEmpty) continue;
+    index++;
+    final StringBuffer buffer = StringBuffer();
+    if (numbered) buffer.writeln('$index. $title');
+    if (!numbered && title.isNotEmpty) buffer.writeln(title);
+    if (url.isNotEmpty) buffer.write(url);
+    blocks.add(buffer.toString().trim());
+  }
+  return blocks.join('\n\n');
+}
