@@ -1,2 +1,1 @@
-# ONNX Runtime Android 通过 JNI 回调 Java 侧对象，保留模型推理相关类。
--keep class ai.onnxruntime.** { *; }
+# 项目级混淆规则（当前无需额外保留项）。

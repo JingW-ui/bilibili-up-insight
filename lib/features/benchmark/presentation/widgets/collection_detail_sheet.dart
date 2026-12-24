@@ -8,8 +8,10 @@ import '../../../../core/utils/formatters.dart';
 import '../../../../core/utils/links.dart';
 import '../../data/up_data_repository.dart';
 import '../../domain/collection.dart';
+import '../../domain/cover_copy_text.dart';
 import '../../../../core/widgets/cached_image.dart';
 import '../../../../core/widgets/video_card_actions.dart';
+import 'copy_action_button.dart';
 
 class CollectionDetailSheet extends ConsumerStatefulWidget {
   const CollectionDetailSheet({
@@ -211,6 +213,46 @@ class _CollectionDetailSheetState extends ConsumerState<CollectionDetailSheet> {
                         ],
                       ),
                       const SizedBox(height: 14),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: CopyActionButton(
+                              emphasized: true,
+                              label: '复制全部封面链接',
+                              icon: Icons.image_outlined,
+                              enabled: items.any(
+                                (CollectionItem e) => e.pic.trim().isNotEmpty,
+                              ),
+                              buildText: () => buildCoverLinksText(
+                                items.map((CollectionItem e) => e.pic),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: CopyActionButton(
+                              emphasized: true,
+                              label: '复制全部标题',
+                              icon: Icons.title_rounded,
+                              enabled: items.any(
+                                (CollectionItem e) => e.title.trim().isNotEmpty,
+                              ),
+                              buildText: () => buildTitlesText(
+                                items.map((CollectionItem e) => e.title),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        '复制后可直接粘贴给 AI，让它分析这一组合集的封面与标题特征。',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: AppColors.tertiary,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
                       SizedBox(
                         height: 42,
                         child: FilledButton.icon(
@@ -304,7 +346,8 @@ class _CollectionDetailSheetState extends ConsumerState<CollectionDetailSheet> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: <Widget>[
                                     GestureDetector(
-                                      onTap: () => openBilibiliVideo(items[i].bvid),
+                                      onTap: () =>
+                                          openBilibiliVideo(items[i].bvid),
                                       child: Text(
                                         '${i + 1}. ${items[i].title}',
                                         maxLines: 2,
@@ -326,6 +369,34 @@ class _CollectionDetailSheetState extends ConsumerState<CollectionDetailSheet> {
                                       ),
                                     ),
                                     const SizedBox(height: 3),
+                                    Row(
+                                      children: <Widget>[
+                                        CopyActionButton(
+                                          dense: true,
+                                          label: '复制封面',
+                                          icon: Icons.image_outlined,
+                                          enabled: items[i].pic
+                                              .trim()
+                                              .isNotEmpty,
+                                          buildText: () => buildCoverLinksText(
+                                            <String>[items[i].pic],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        CopyActionButton(
+                                          dense: true,
+                                          label: '复制标题',
+                                          icon: Icons.title_rounded,
+                                          enabled: items[i].title
+                                              .trim()
+                                              .isNotEmpty,
+                                          buildText: () => buildTitlesText(
+                                            <String>[items[i].title],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 1),
                                     VideoCardActions(
                                       compact: true,
                                       inSheet: true,
@@ -334,15 +405,16 @@ class _CollectionDetailSheetState extends ConsumerState<CollectionDetailSheet> {
                                       cover: items[i].pic,
                                       durationSec: items[i].duration,
                                       onNavigate:
-                                          (BuildContext navContext, String location) {
+                                          (
+                                            BuildContext navContext,
+                                            String location,
+                                          ) {
                                             final GoRouter router = GoRouter.of(
                                               navContext,
                                             );
                                             Navigator.of(navContext).pop();
                                             WidgetsBinding.instance
-                                                .addPostFrameCallback((
-                                                  _,
-                                                ) {
+                                                .addPostFrameCallback((_) {
                                                   router.push(location);
                                                 });
                                           },

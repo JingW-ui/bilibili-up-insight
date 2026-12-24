@@ -45,6 +45,8 @@ void main() {
     expect(find.text('2024-05-01'), findsOneWidget);
     expect(find.textContaining('4383'), findsNothing);
     expect(find.textContaining('评 '), findsNothing);
+    expect(find.text('复制封面'), findsOneWidget);
+    expect(find.text('复制标题'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

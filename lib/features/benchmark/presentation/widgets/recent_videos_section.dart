@@ -4,8 +4,10 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../core/utils/links.dart';
 import '../../../../core/widgets/video_card_actions.dart';
+import '../../domain/cover_copy_text.dart';
 import '../../domain/up_video.dart';
 import '../../../../core/widgets/cached_image.dart';
+import 'copy_action_button.dart';
 
 /// 最近 10 条投稿的紧凑横向卡片条：封面/标题打开 B 站原视频，底部可直达字幕、弹幕分析或加入音乐库。
 class RecentVideosSection extends StatelessWidget {
@@ -32,14 +34,14 @@ class RecentVideosSection extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             Text(
-              '最近 ${recent.length} 条 · 可单条提取字幕',
+              '最近 ${recent.length} 条 · 可一键复制封面链接与标题',
               style: const TextStyle(fontSize: 11.5, color: AppColors.tertiary),
             ),
           ],
         ),
         const SizedBox(height: 10),
         SizedBox(
-          height: 164,
+          height: 190,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
@@ -223,6 +225,26 @@ class _RecentVideoCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 2),
+          Row(
+            children: <Widget>[
+              CopyActionButton(
+                dense: true,
+                label: '复制封面',
+                icon: Icons.image_outlined,
+                enabled: video.pic.trim().isNotEmpty,
+                buildText: () => buildCoverLinksText(<String>[video.pic]),
+              ),
+              const SizedBox(width: 4),
+              CopyActionButton(
+                dense: true,
+                label: '复制标题',
+                icon: Icons.title_rounded,
+                enabled: video.title.trim().isNotEmpty,
+                buildText: () => buildTitlesText(<String>[video.title]),
+              ),
+            ],
+          ),
+          const SizedBox(height: 1),
           VideoCardActions(
             compact: true,
             bvid: video.bvid,

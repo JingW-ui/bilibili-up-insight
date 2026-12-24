@@ -50,7 +50,7 @@ class _CollectionsSectionState extends State<CollectionsSection> {
         SectionHeader(
           title: '合集与系列',
           badge: widget.loading ? '读取中' : '${collections.length} 个',
-          description: '按合集查看封面、单集播放与平均时长，拆解系列化选题结构。',
+          description: '按合集查看封面、单集播放与平均时长；点开合集可一键复制全部封面链接或标题给 AI。',
         ),
         const SizedBox(height: 12),
         if (widget.loading && collections.isEmpty)

@@ -38,7 +38,6 @@ import kotlin.math.roundToInt
 class MainActivity : FlutterActivity() {
     private val channelName = "com.jingwui.bili_benchmark/files"
     private val audioPlayerChannelName = "com.jingwui.bili_benchmark/audio_player"
-    private val coverVisionChannelName = "com.jingwui.bili_benchmark/cover_vision"
     private var audioPlayer: MediaPlayer? = null
     private var audioPlayerSpeed = 1.0f
     private var audioCompleted = false
@@ -135,46 +134,6 @@ class MainActivity : FlutterActivity() {
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, audioPlayerChannelName)
             .setMethodCallHandler { call, result -> handleAudioPlayerCall(call, result) }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, coverVisionChannelName)
-            .setMethodCallHandler { call, result -> handleCoverVisionCall(call, result) }
-    }
-
-    private fun handleCoverVisionCall(call: MethodCall, result: MethodChannel.Result) {
-        when (call.method) {
-            "analyze" -> {
-                val bytes = call.argument<ByteArray>("bytes")
-                if (bytes == null || bytes.isEmpty()) {
-                    result.error("COVER_ANALYZE_FAILED", "封面图片为空", null)
-                    return
-                }
-                val mainHandler = Handler(Looper.getMainLooper())
-                Thread {
-                    try {
-                        val data = CoverVisionAnalyzer.analyze(applicationContext, bytes)
-                        mainHandler.post { result.success(data) }
-                    } catch (e: Exception) {
-                        mainHandler.post {
-                            result.error(
-                                "COVER_ANALYZE_FAILED",
-                                e.message ?: "封面离线分析失败",
-                                null,
-                            )
-                        }
-                    }
-                }.apply {
-                    name = "CoverVisionAnalyze"
-                    start()
-                }
-            }
-            "dispose" -> {
-                val mainHandler = Handler(Looper.getMainLooper())
-                Thread {
-                    CoverVisionAnalyzer.close()
-                    mainHandler.post { result.success(true) }
-                }.start()
-            }
-            else -> result.notImplemented()
-        }
     }
 
     override fun onDestroy() {
