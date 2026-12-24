@@ -28,6 +28,7 @@ import 'widgets/collections_section.dart';
 import 'widgets/month_stats_section.dart';
 import 'widgets/recent_videos_section.dart';
 import 'widgets/subtitle_section.dart';
+import 'widgets/workbench_summary.dart';
 import '../../../core/widgets/cached_image.dart';
 
 class BenchmarkPage extends ConsumerStatefulWidget {
@@ -48,6 +49,7 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
   String _loadingStage = '';
   String _extrasError = '';
   String _collectionsError = '';
+  int _tabIndex = 0;
 
   SubtitleAnalysis? _analysis;
   bool _subRunning = false;
@@ -231,6 +233,7 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
       _scopeCollection = collection;
       _scopeCollectionItems = items;
       _subMessage = '';
+      _tabIndex = 2;
     });
     if (!autoStart) {
       _toast('已选择合集《${collection.name}》，共 ${items.length} 集，点击「开始分析字幕」');
@@ -446,6 +449,228 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  void _switchTab(int index) {
+    if (_tabIndex == index) return;
+    setState(() => _tabIndex = index);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      _scrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  Widget _buildLoaderPanel(String text) {
+    return InfoPanel(
+      child: Row(
+        children: <Widget>[
+          const SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2.2),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(fontSize: 12.5, color: AppColors.muted),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVideosTab(AuthState auth, MonthStats? stats) {
+    final List<UpVideo> videos = _videos?.videos ?? const <UpVideo>[];
+    if (!auth.isLoggedIn) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          NoticePanel(
+            icon: Icons.lock_outline_rounded,
+            text: '登录后可拉取投稿列表，支持搜索与按播放 / 评论 / 时长排序，并对比近 30 天均值表现。',
+            actionLabel: '登录 B 站',
+            onAction: _handleLogin,
+          ),
+          const SizedBox(height: 24),
+          CollectionsSection(
+            key: ValueKey<String>('collections-${widget.mid}'),
+            collections: _collections,
+            loading: _collectionsLoading,
+            error: _collectionsError,
+            onOpen: _openCollection,
+          ),
+        ],
+      );
+    }
+    if (_videos == null && _loadingExtras) {
+      return _buildLoaderPanel(
+        _loadingStage.isEmpty ? '正在加载投稿与合集…' : _loadingStage,
+      );
+    }
+    if (_videos == null && _extrasError.isNotEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          NoticePanel(
+            icon: Icons.error_outline_rounded,
+            text: _extrasError,
+            actionLabel: _extrasError.contains('登录') ? '重新登录' : '重试',
+            onAction: _extrasError.contains('登录')
+                ? () async {
+                    await _handleLogin();
+                  }
+                : () => _loadExtras(force: true),
+            isError: true,
+          ),
+          const SizedBox(height: 24),
+          CollectionsSection(
+            key: ValueKey<String>('collections-${widget.mid}'),
+            collections: _collections,
+            loading: _collectionsLoading,
+            error: _collectionsError,
+            onOpen: _openCollection,
+          ),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (videos.isNotEmpty)
+          RecentVideosSection(
+            videos: videos,
+            averagePlay: stats?.avgPlay.round() ?? 0,
+            hitPlay: stats == null ? 0 : (stats.medianPlay * 2).round(),
+          )
+        else
+          const InfoPanel(
+            child: Text(
+              '这位 UP 主还没有公开投稿。',
+              style: TextStyle(fontSize: 12.5, color: AppColors.muted),
+            ),
+          ),
+        if (_loadingExtras) ...<Widget>[
+          const SizedBox(height: 8),
+          Text(
+            '正在刷新：$_loadingStage',
+            style: const TextStyle(fontSize: 10.5, color: AppColors.tertiary),
+          ),
+        ],
+        const SizedBox(height: 24),
+        CollectionsSection(
+          key: ValueKey<String>('collections-${widget.mid}'),
+          collections: _collections,
+          loading: _loadingExtras || _collectionsLoading,
+          error: _collectionsError,
+          onOpen: _openCollection,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildProfileTab(AuthState auth, MonthStats? stats) {
+    if (!auth.isLoggedIn) {
+      return NoticePanel(
+        icon: Icons.lock_outline_rounded,
+        text: 'B 站投稿列表接口需要登录态。登录后会自动拉取近 60 天投稿（最多 12 页 / 360 条），计算近 30 天画像与前 30 天环比；若近 30 天没有新投稿，会自动扩展统计窗口到 60 天、半年或一年。',
+        actionLabel: '登录 B 站',
+        onAction: _handleLogin,
+      );
+    }
+    if (_videos == null && _loadingExtras) {
+      return _buildLoaderPanel(
+        _loadingStage.isEmpty ? '正在加载投稿数据…' : _loadingStage,
+      );
+    }
+    if (_videos == null && _extrasError.isNotEmpty) {
+      return NoticePanel(
+        icon: Icons.error_outline_rounded,
+        text: _extrasError,
+        actionLabel: _extrasError.contains('登录') ? '重新登录' : '重试',
+        onAction: _extrasError.contains('登录')
+            ? () async {
+                await _handleLogin();
+              }
+            : () => _loadExtras(force: true),
+        isError: true,
+      );
+    }
+    if (stats == null) {
+      return _buildLoaderPanel('创作画像尚未就绪，请稍候…');
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        MonthStatsSection(stats: stats),
+        if (_loadingExtras) ...<Widget>[
+          const SizedBox(height: 8),
+          Text(
+            '正在刷新：$_loadingStage',
+            style: const TextStyle(fontSize: 10.5, color: AppColors.tertiary),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildToolsTab(
+    AuthState auth,
+    int subSelected,
+    bool includeSubtitleInPack,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        SizedBox(key: _subtitleAnchorKey, height: 0),
+        SubtitleSection(
+          loggedIn: auth.isLoggedIn,
+          videos: _videos?.videos ?? const <UpVideo>[],
+          collections: _collections,
+          onPickCollection: _openCollectionPicker,
+          scopeCollection: _scopeCollection,
+          scopeCollectionItems: _scopeCollectionItems,
+          selectedCount: subSelected,
+          onCountChanged: (int n) {
+            ref.read(subtitleDefaultCountProvider.notifier).set(n);
+            if (!mounted) return;
+            setState(() {
+              _scopeCollection = null;
+              _scopeCollectionItems = null;
+            });
+          },
+          onClearCollection: () {
+            if (!mounted) return;
+            setState(() {
+              _scopeCollection = null;
+              _scopeCollectionItems = null;
+            });
+          },
+          onLogin: _handleLogin,
+          onStart: _startSubtitleAnalysis,
+          analysis: _analysis,
+          running: _subRunning,
+          done: _subDone,
+          total: _subTotal,
+          stage: _subStage,
+          message: _subMessage,
+          messageIsError: _subMessageIsError,
+        ),
+        const SizedBox(height: 26),
+        _AiPackageCallout(
+          hasSubtitle:
+              includeSubtitleInPack &&
+              _analysis != null &&
+              _analysis!.agg.hasSubVideos > 0,
+          onTap: _generatePack,
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final AsyncValue<UpProfile> profile = ref.watch(
@@ -474,6 +699,21 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
         leading: const BackButton(),
         title: const Text('UP 主解析'),
         actions: <Widget>[
+          if (!auth.isLoggedIn)
+            TextButton(
+              onPressed: _handleLogin,
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.pinkDark,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 36),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                textStyle: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              child: const Text('登录'),
+            ),
           IconButton(
             tooltip: '刷新',
             onPressed: _onRefresh,
@@ -511,152 +751,22 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
                       ),
                       data: (UpProfile data) => _ProfileHeader(profile: data),
                     ),
+                    if (stats != null) ...<Widget>[
+                      const SizedBox(height: 14),
+                      WorkbenchSummary(
+                        stats: stats,
+                        onTap: () => _switchTab(1),
+                      ),
+                    ],
                     const SizedBox(height: 14),
-                    _AccountStrip(auth: auth, onLogin: _handleLogin),
-                    if (_videos?.videos.isNotEmpty ?? false) ...<Widget>[
-                      const SizedBox(height: 18),
-                      RecentVideosSection(videos: _videos!.videos),
-                    ],
-                    const SizedBox(height: 24),
-                    const Divider(height: 1, color: AppColors.borderSoft),
-                    const SizedBox(height: 22),
-
-                    // 近 30 天创作画像
-                    if (!auth.isLoggedIn) ...<Widget>[
-                      const SectionHeader(
-                        title: '近 30 天创作画像',
-                        badge: '需登录',
-                        description: '登录后自动汇总近 30 天更新节奏、时长与播放表现。',
-                      ),
-                      const SizedBox(height: 12),
-                      NoticePanel(
-                        icon: Icons.lock_outline_rounded,
-                        text: 'B 站投稿列表接口需要登录态。登录后会自动拉取近 60 天投稿（最多 12 页 / 360 条），计算近 30 天画像与前 30 天环比；若近 30 天没有新投稿，会自动扩展统计窗口到 60 天、半年或一年。',
-                        actionLabel: '登录 B 站',
-                        onAction: _handleLogin,
-                      ),
-                    ] else if (_videos == null && _loadingExtras) ...<Widget>[
-                      const SectionHeader(
-                        title: '近 30 天创作画像',
-                        badge: '加载中',
-                        description: '正在翻页拉取投稿数据，汇总更新节奏与播放表现，请稍候…',
-                      ),
-                      const SizedBox(height: 12),
-                      InfoPanel(
-                        child: Row(
-                          children: <Widget>[
-                            const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.2,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                _loadingStage.isEmpty
-                                    ? '正在加载投稿数据…'
-                                    : _loadingStage,
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  color: AppColors.muted,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ] else if (_videos == null &&
-                        _extrasError.isNotEmpty) ...<Widget>[
-                      const SectionHeader(
-                        title: '近 30 天创作画像',
-                        badge: '获取失败',
-                        description: '登录后自动汇总近 30 天更新节奏、时长与播放表现。',
-                      ),
-                      const SizedBox(height: 12),
-                      NoticePanel(
-                        icon: Icons.error_outline_rounded,
-                        text: _extrasError,
-                        actionLabel: _extrasError.contains('登录')
-                            ? '重新登录'
-                            : '重试',
-                        onAction: _extrasError.contains('登录')
-                            ? () async {
-                                await _handleLogin();
-                              }
-                            : () => _loadExtras(force: true),
-                        isError: true,
-                      ),
-                    ] else if (stats != null) ...<Widget>[
-                      MonthStatsSection(stats: stats),
-                      if (_loadingExtras) ...<Widget>[
-                        const SizedBox(height: 8),
-                        Text(
-                          '正在刷新：$_loadingStage',
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            color: AppColors.tertiary,
-                          ),
-                        ),
-                      ],
-                    ],
-                    const SizedBox(height: 26),
-
-                    // 合集与系列
-                    CollectionsSection(
-                      key: ValueKey<String>('collections-${widget.mid}'),
-                      collections: _collections,
-                      loading: _loadingExtras || _collectionsLoading,
-                      error: _collectionsError,
-                      onOpen: _openCollection,
-                    ),
-                    const SizedBox(height: 26),
-
-                    // 字幕风格分析
-                    SizedBox(key: _subtitleAnchorKey, height: 0),
-                    SubtitleSection(
-                      loggedIn: auth.isLoggedIn,
-                      videos: _videos?.videos ?? const <UpVideo>[],
-                      collections: _collections,
-                      onPickCollection: _openCollectionPicker,
-                      scopeCollection: _scopeCollection,
-                      scopeCollectionItems: _scopeCollectionItems,
-                      selectedCount: subSelected,
-                      onCountChanged: (int n) {
-                        ref.read(subtitleDefaultCountProvider.notifier).set(n);
-                        if (!mounted) return;
-                        setState(() {
-                          _scopeCollection = null;
-                          _scopeCollectionItems = null;
-                        });
-                      },
-                      onClearCollection: () {
-                        if (!mounted) return;
-                        setState(() {
-                          _scopeCollection = null;
-                          _scopeCollectionItems = null;
-                        });
-                      },
-                      onLogin: _handleLogin,
-                      onStart: _startSubtitleAnalysis,
-                      analysis: _analysis,
-                      running: _subRunning,
-                      done: _subDone,
-                      total: _subTotal,
-                      stage: _subStage,
-                      message: _subMessage,
-                      messageIsError: _subMessageIsError,
-                    ),
-                    const SizedBox(height: 26),
-
-                    _AiPackageCallout(
-                      hasSubtitle:
-                          includeSubtitleInPack &&
-                          _analysis != null &&
-                          _analysis!.agg.hasSubVideos > 0,
-                      onTap: _generatePack,
-                    ),
+                    _WorkbenchTabs(index: _tabIndex, onChanged: _switchTab),
+                    const SizedBox(height: 16),
+                    if (_tabIndex == 0)
+                      _buildVideosTab(auth, stats)
+                    else if (_tabIndex == 1)
+                      _buildProfileTab(auth, stats)
+                    else
+                      _buildToolsTab(auth, subSelected, includeSubtitleInPack),
                   ],
                 ),
               ),
@@ -668,112 +778,83 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
   }
 }
 
-class _AccountStrip extends StatelessWidget {
-  const _AccountStrip({required this.auth, required this.onLogin});
+class _WorkbenchTabs extends StatelessWidget {
+  const _WorkbenchTabs({required this.index, required this.onChanged});
 
-  final AuthState auth;
-  final Future<bool> Function() onLogin;
+  final int index;
+  final ValueChanged<int> onChanged;
+
+  static const List<({String label, IconData icon})> _tabs =
+      <({String label, IconData icon})>[
+        (label: '投稿', icon: Icons.video_library_outlined),
+        (label: '画像', icon: Icons.insights_rounded),
+        (label: '分析', icon: Icons.auto_awesome_rounded),
+      ];
 
   @override
   Widget build(BuildContext context) {
-    if (auth.isLoggedIn) {
-      return Row(
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceSoft,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
         children: <Widget>[
-          Container(
-            width: 22,
-            height: 22,
-            decoration: const BoxDecoration(
-              color: Color(0xFFEAEEF2),
-              shape: BoxShape.circle,
-            ),
-            clipBehavior: Clip.antiAlias,
-            alignment: Alignment.center,
-            child: auth.face.isNotEmpty
-                ? CachedImage(
-                    auth.face,
-                    width: 22,
-                    height: 22,
-                    fit: BoxFit.cover,
-                    placeholderBuilder: (BuildContext context) => const Icon(
-                      Icons.person_rounded,
-                      size: 14,
-                      color: AppColors.muted,
-                    ),
-                    errorBuilder:
-                        (BuildContext context, Object e, StackTrace? s) =>
-                            const Icon(
-                              Icons.person_rounded,
-                              size: 14,
-                              color: AppColors.muted,
+          for (int i = 0; i < _tabs.length; i++)
+            Expanded(
+              child: GestureDetector(
+                key: ValueKey<String>('workbench_tab_$i'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onChanged(i),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  height: 36,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: index == i ? Colors.white : Colors.transparent,
+                    borderRadius: BorderRadius.circular(11),
+                    boxShadow: index == i
+                        ? <BoxShadow>[
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.06),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
                             ),
-                  )
-                : const Icon(
-                    Icons.person_rounded,
-                    size: 14,
-                    color: AppColors.muted,
+                          ]
+                        : null,
                   ),
-          ),
-          const SizedBox(width: 7),
-          Expanded(
-            child: Text(
-              '已登录：${auth.uname.isEmpty ? 'B 站用户' : auth.uname} · 解锁投稿列表与字幕分析',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 11, color: AppColors.muted),
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-            decoration: BoxDecoration(
-              color: AppColors.pinkSoft,
-              borderRadius: BorderRadius.circular(100),
-            ),
-            child: const Text(
-              '已连接',
-              style: TextStyle(
-                fontSize: 9.5,
-                fontWeight: FontWeight.w700,
-                color: AppColors.pinkDark,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        _tabs[i].icon,
+                        size: 15,
+                        color: index == i
+                            ? AppColors.pinkDark
+                            : AppColors.tertiary,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        _tabs[i].label,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: index == i
+                              ? FontWeight.w800
+                              : FontWeight.w600,
+                          color: index == i
+                              ? AppColors.pinkDark
+                              : AppColors.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
-          ),
         ],
-      );
-    }
-    return Row(
-      children: <Widget>[
-        const Icon(
-          Icons.account_circle_outlined,
-          size: 19,
-          color: AppColors.tertiary,
-        ),
-        const SizedBox(width: 6),
-        const Expanded(
-          child: Text(
-            '未登录 · 仅展示公开资料',
-            style: TextStyle(fontSize: 11, color: AppColors.tertiary),
-          ),
-        ),
-        GestureDetector(
-          onTap: () => onLogin(),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: AppColors.pinkSoft,
-              borderRadius: BorderRadius.circular(100),
-              border: Border.all(color: AppColors.pinkBorder),
-            ),
-            child: const Text(
-              '登录 B 站',
-              style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w700,
-                color: AppColors.pinkDark,
-              ),
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
 }
@@ -786,18 +867,18 @@ class _ProfileLoading extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 24),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         children: <Widget>[
           Container(
-            width: 68,
-            height: 68,
+            width: 52,
+            height: 52,
             decoration: const BoxDecoration(
               color: AppColors.surfaceSoft,
               shape: BoxShape.circle,
             ),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -805,22 +886,22 @@ class _ProfileLoading extends StatelessWidget {
                 Text(
                   (name == null || name!.isEmpty) ? '正在读取 UP 主资料…' : name!,
                   style: const TextStyle(
-                    fontSize: 19,
+                    fontSize: 18,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-                const SizedBox(height: 7),
+                const SizedBox(height: 5),
                 const Text(
                   '正在通过中继读取公开资料',
-                  style: TextStyle(fontSize: 12, color: AppColors.tertiary),
+                  style: TextStyle(fontSize: 11.5, color: AppColors.tertiary),
                 ),
               ],
             ),
           ),
           const SizedBox(width: 16),
           const SizedBox(
-            width: 20,
-            height: 20,
+            width: 18,
+            height: 18,
             child: CircularProgressIndicator(strokeWidth: 2.2),
           ),
         ],
@@ -854,130 +935,136 @@ class _ProfileHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            _ProfileAvatar(name: profile.name, face: profile.face),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          profile.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w900,
-                            color: AppColors.ink,
-                            height: 1.2,
+    final String sign = profile.sign.trim();
+    final String infoLine = sign.isEmpty
+        ? 'UID ${profile.mid}'
+        : 'UID ${profile.mid} · $sign';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceSoft,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              _ProfileAvatar(name: profile.name, face: profile.face),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            profile.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w900,
+                              color: AppColors.ink,
+                              height: 1.15,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.pinkSoft,
-                          borderRadius: BorderRadius.circular(100),
-                        ),
-                        child: Text(
-                          'LV${profile.level}',
-                          style: const TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.pinkDark,
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.pinkSoft,
+                            borderRadius: BorderRadius.circular(100),
+                          ),
+                          child: Text(
+                            'LV${profile.level}',
+                            style: const TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.pinkDark,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'UID ${profile.mid} · 实时公开数据',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: AppColors.tertiary,
+                      ],
                     ),
+                    const SizedBox(height: 4),
+                    Text(
+                      infoLine,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppColors.tertiary,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (profile.officialTitle.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 9),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.pinkSoft,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: <Widget>[
+                  const Icon(
+                    Icons.verified_rounded,
+                    size: 13,
+                    color: AppColors.pinkDark,
                   ),
-                  const SizedBox(height: 7),
-                  Text(
-                    profile.sign.isEmpty ? '这个人很神秘，什么都没有写。' : profile.sign,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppColors.muted,
-                      height: 1.5,
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      profile.officialTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.pinkDark,
+                        height: 1.25,
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
           ],
-        ),
-        if (profile.officialTitle.isNotEmpty) ...<Widget>[
           const SizedBox(height: 11),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: AppColors.pinkSoft,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                const Icon(
-                  Icons.verified_rounded,
-                  size: 14,
-                  color: AppColors.pinkDark,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(
+                child: _Stat(label: '粉丝', value: fmtCount(profile.fans)),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _Stat(
+                  label: '投稿',
+                  value: fmtCount(profile.archiveCount),
                 ),
-                const SizedBox(width: 5),
-                Flexible(
-                  child: Text(
-                    profile.officialTitle,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.pinkDark,
-                      height: 1.35,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _Stat(label: '获赞', value: fmtCount(profile.likes)),
+              ),
+            ],
           ),
         ],
-        const SizedBox(height: 20),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Expanded(
-              child: _Stat(label: '粉丝', value: fmtCount(profile.fans)),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _Stat(label: '投稿', value: fmtCount(profile.archiveCount)),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _Stat(label: '获赞', value: fmtCount(profile.likes)),
-            ),
-          ],
-        ),
-      ],
+      ),
     );
   }
 }
@@ -992,8 +1079,8 @@ class _ProfileAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final String initial = name.isEmpty ? 'U' : name.substring(0, 1);
     return Container(
-      width: 68,
-      height: 68,
+      width: 52,
+      height: 52,
       decoration: const BoxDecoration(
         shape: BoxShape.circle,
         color: Color(0xFFEAEEF2),
@@ -1004,8 +1091,8 @@ class _ProfileAvatar extends StatelessWidget {
           ? _fallback(initial)
           : CachedImage(
               face,
-              width: 68,
-              height: 68,
+              width: 52,
+              height: 52,
               fit: BoxFit.cover,
               placeholderBuilder: (BuildContext context) => _fallback(initial),
               errorBuilder: (
@@ -1021,7 +1108,7 @@ class _ProfileAvatar extends StatelessWidget {
     return Text(
       initial,
       style: const TextStyle(
-        fontSize: 22,
+        fontSize: 18,
         fontWeight: FontWeight.w800,
         color: AppColors.muted,
       ),
@@ -1037,11 +1124,11 @@ class _Stat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
       children: <Widget>[
-        SizedBox(
-          width: double.infinity,
+        Flexible(
           child: FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
@@ -1050,7 +1137,7 @@ class _Stat extends StatelessWidget {
               maxLines: 1,
               softWrap: false,
               style: const TextStyle(
-                fontSize: 22,
+                fontSize: 18,
                 fontWeight: FontWeight.w900,
                 color: AppColors.ink,
                 height: 1.1,
@@ -1058,12 +1145,16 @@ class _Stat extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 3),
+        const SizedBox(width: 4),
         Text(
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 11, color: AppColors.tertiary),
+          style: const TextStyle(
+            fontSize: 10,
+            color: AppColors.tertiary,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ],
     );

@@ -1,4 +1,5 @@
 import 'package:bili_benchmark/core/storage/preferences.dart';
+import 'package:bili_benchmark/core/utils/formatters.dart';
 import 'package:bili_benchmark/features/benchmark/domain/month_stats.dart';
 import 'package:bili_benchmark/features/benchmark/domain/up_video.dart';
 import 'package:bili_benchmark/features/benchmark/presentation/widgets/month_stats_section.dart';
@@ -8,40 +9,44 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('创作画像浓缩为两句话，不再展示 KPI 方块与饼图/日历/热力组件', (WidgetTester tester) async {
-    final int now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  testWidgets('创作画像展示 KPI、更新节奏、时长结构、发布时间与标题高频词', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.reset);
+
+    final int now = DateTime(2026, 12, 24, 16).millisecondsSinceEpoch ~/ 1000;
     final List<UpVideo> videos = <UpVideo>[
       for (int i = 0; i < 5; i++)
         UpVideo(
           bvid: 'BV1durA$i',
-          title: '十到二十分钟视频 $i',
+          title: '影视飓风 相机 测评 $i',
           pic: '',
           created: now - (i + 1) * 86400,
           length: 900,
           play: 4000000 + i * 300000,
-          danmaku: 1000,
-          comment: 200,
+          danmaku: 15000,
+          comment: 2000,
         ),
       for (int i = 0; i < 2; i++)
         UpVideo(
           bvid: 'BV1durB$i',
-          title: '二十到六十分钟视频 $i',
+          title: '影视飓风 相机 长视频 $i',
           pic: '',
           created: now - (i + 7) * 86400,
           length: 1500,
           play: 5000000 + i * 400000,
-          danmaku: 1500,
-          comment: 300,
+          danmaku: 15000,
+          comment: 2000,
         ),
       UpVideo(
         bvid: 'BV1durC0',
-        title: '超长视频',
+        title: '影视飓风 相机 直播回放',
         pic: '',
         created: now - 10 * 86400,
         length: 4200,
         play: 3000000,
-        danmaku: 800,
-        comment: 100,
+        danmaku: 15000,
+        comment: 2000,
       ),
     ];
     const FetchMeta meta = FetchMeta(
@@ -64,6 +69,7 @@ void main() {
         child: MaterialApp(
           home: Scaffold(
             body: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
               child: SizedBox(
                 width: 360,
                 child: MonthStatsSection(stats: stats),
@@ -75,41 +81,44 @@ void main() {
     );
     await tester.pump();
 
-    final Text tempo = tester.widget<Text>(
-      find.byKey(const Key('month_stats_tempo')),
+    expect(find.text('近 30 天创作画像'), findsOneWidget);
+    expect(find.text('近 30 天 8 条'), findsOneWidget);
+
+    // KPI 四宫格。
+    expect(find.text('平均播放'), findsOneWidget);
+    expect(find.text('爆款'), findsOneWidget);
+    expect(find.text('互动率'), findsOneWidget);
+    expect(find.text(fmtCount(stats.avgPlay)), findsOneWidget);
+    expect(
+      find.text(
+        '中位 ${fmtCount(stats.medianPlay)} · 最高 ${fmtCount(stats.maxPlay)}',
+      ),
+      findsOneWidget,
     );
-    final Text play = tester.widget<Text>(
-      find.byKey(const Key('month_stats_play')),
+    expect(find.text(stats.interactRate.toStringAsFixed(1)), findsOneWidget);
+
+    // 更新节奏与时长、发布时间结构。
+    expect(find.text('更新节奏'), findsOneWidget);
+    expect(
+      find.text('约每周 ${stats.avgWeekly.toStringAsFixed(1)} 条'),
+      findsOneWidget,
     );
-    final String tempoText = tempo.data!;
-    final String playText = play.data!;
+    expect(find.text('中位间隔'), findsOneWidget);
+    expect(find.text('最长断更'), findsOneWidget);
+    expect(find.text('最近更新'), findsOneWidget);
+    expect(find.text('时长结构'), findsOneWidget);
+    expect(find.text('10–20 分钟'), findsOneWidget);
+    expect(find.textContaining('62.5%'), findsOneWidget);
+    expect(find.text('20–60 分钟'), findsOneWidget);
+    expect(find.textContaining('25%'), findsOneWidget);
+    expect(find.text('60 分钟+'), findsOneWidget);
+    expect(find.text('发布时间'), findsOneWidget);
 
-    // 每段恰好一句话（只在结尾出现一个句号）。
-    expect('。'.allMatches(tempoText).length, 1);
-    expect(tempoText.endsWith('。'), isTrue);
-    expect('。'.allMatches(playText).length, 1);
-    expect(playText.endsWith('。'), isTrue);
+    // 高频词 chips。
+    expect(find.text('标题高频词'), findsOneWidget);
+    expect(find.text('相机'), findsOneWidget);
+    expect(find.text('×8'), findsWidgets);
 
-    // 第一句：更新节奏 + 时长结构。
-    expect(tempoText, contains('近 30 天更新 8 条'));
-    expect(tempoText, contains('前 30 天 0 条，本期新增'));
-    expect(tempoText, contains('约每周 1.9 条'));
-    expect(tempoText, contains('中位 1.0 天一条（最长断更 2.0 天）'));
-    expect(tempoText, contains('最近 1 天前更新'));
-    expect(tempoText, contains('平均时长 24 分 23 秒'));
-    expect(tempoText, contains('以 10–20 分钟（62.5%）和 20–60 分钟（25%）为主'));
-
-    // 第二句：播放与互动 + 发布时段 + 高频词。
-    expect(playText, contains('平均播放 455万（中位 475万、最高 540万）'));
-    expect(playText, contains('爆款 0 条、互动率 0.0%'));
-    expect(playText, contains('最常在'));
-
-    // 旧的密集组件全部移除。
-    expect(find.byKey(const Key('duration_pie_chart')), findsNothing);
-    expect(find.text('时长分布'), findsNothing);
-    expect(find.text('发布时间热力'), findsNothing);
-    expect(find.text('平均标题字数'), findsNothing);
-    expect(find.textContaining('条投稿'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }
