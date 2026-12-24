@@ -703,16 +703,6 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
     }
   }
 
-  Future<void> _copySummary() async {
-    final AiSummary? summary = _summary;
-    final SubtitleDocument? doc = _doc;
-    if (summary == null || doc == null) return;
-    await Clipboard.setData(
-      ClipboardData(text: formatAiSummaryText(summary, title: doc.title)),
-    );
-    if (mounted) _toast('已复制 AI 总结');
-  }
-
   Future<void> _generateSummary() async {
     final SubtitleDocument? doc = _doc;
     final SubtitleSource? source = _source;
@@ -1051,7 +1041,6 @@ class _SubtitleViewerPageState extends ConsumerState<SubtitleViewerPage> {
           summary: _summary,
           loading: _summaryLoading,
           error: _summaryError,
-          onCopy: _copySummary,
           onRegenerate: _generateSummary,
         );
       case SubtitleViewMode.style:

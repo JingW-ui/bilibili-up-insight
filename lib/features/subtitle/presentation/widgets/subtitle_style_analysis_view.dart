@@ -84,7 +84,7 @@ class SubtitleStyleAnalysisView extends StatelessWidget {
                           ),
                           SizedBox(width: 4),
                           Text(
-                            '复制',
+                            '复制指标',
                             style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w600,

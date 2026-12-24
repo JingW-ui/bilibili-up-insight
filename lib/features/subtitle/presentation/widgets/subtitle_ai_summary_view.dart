@@ -14,7 +14,6 @@ class SubtitleAiSummaryView extends StatelessWidget {
     required this.summary,
     required this.loading,
     required this.error,
-    required this.onCopy,
     required this.onRegenerate,
   });
 
@@ -23,7 +22,6 @@ class SubtitleAiSummaryView extends StatelessWidget {
   final AiSummary? summary;
   final bool loading;
   final String error;
-  final VoidCallback onCopy;
   final VoidCallback onRegenerate;
 
   @override
@@ -105,32 +103,6 @@ class SubtitleAiSummaryView extends StatelessWidget {
                 style: const TextStyle(
                   fontSize: 10.5,
                   color: AppColors.tertiary,
-                ),
-              ),
-            ),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onCopy,
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Icon(
-                      Icons.copy_rounded,
-                      size: 13,
-                      color: AppColors.tertiary,
-                    ),
-                    SizedBox(width: 3),
-                    Text(
-                      '复制',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.muted,
-                      ),
-                    ),
-                  ],
                 ),
               ),
             ),

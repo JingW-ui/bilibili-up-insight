@@ -65,7 +65,9 @@ Widget _sized(Widget child) =>
     _wrap(SizedBox(width: 380, height: 640, child: child));
 
 void main() {
-  testWidgets('SubtitleActionBar 展示复制与下载按钮并按状态禁用', (WidgetTester tester) async {
+  testWidgets('SubtitleActionBar 只保留复制与下载，下载菜单提供 SRT 与 TXT', (
+    WidgetTester tester,
+  ) async {
     int copies = 0;
     int srts = 0;
     int txts = 0;
@@ -85,19 +87,32 @@ void main() {
 
     await tester.pumpWidget(build(saving: false));
     expect(find.text('复制全文'), findsOneWidget);
-    expect(find.text('下载 SRT'), findsOneWidget);
-    expect(find.text('下载 TXT'), findsOneWidget);
+    expect(find.text('下载'), findsOneWidget);
+    expect(find.text('下载 SRT'), findsNothing);
+    expect(find.text('下载 TXT'), findsNothing);
     await tester.tap(find.text('复制全文'));
-    await tester.tap(find.text('下载 SRT'));
-    await tester.tap(find.text('下载 TXT'));
     expect(copies, 1);
+
+    await tester.tap(find.text('下载'));
+    await tester.pumpAndSettle();
+    expect(find.text('下载当前字幕'), findsOneWidget);
+    expect(find.text('下载 SRT 字幕'), findsOneWidget);
+    expect(find.text('下载 TXT 文本'), findsOneWidget);
+    await tester.tap(find.text('下载 SRT 字幕'));
+    await tester.pumpAndSettle();
     expect(srts, 1);
+
+    await tester.tap(find.text('下载'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('下载 TXT 文本'));
+    await tester.pumpAndSettle();
     expect(txts, 1);
 
     await tester.pumpWidget(build(saving: true));
     expect(find.text('保存中…'), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.download_rounded));
-    await tester.tap(find.text('下载 TXT'));
+    await tester.tap(find.text('保存中…'));
+    await tester.pumpAndSettle();
+    expect(find.text('下载当前字幕'), findsNothing);
     expect(srts, 1);
     expect(txts, 1);
   });
@@ -274,7 +289,6 @@ void main() {
           summary: null,
           loading: false,
           error: 'AI 总结生成失败，请稍后重试',
-          onCopy: () {},
           onRegenerate: () => retries++,
         ),
       ),
@@ -288,10 +302,9 @@ void main() {
     expect(retries, 1);
   });
 
-  testWidgets('SubtitleAiSummaryView 展示总结结果与复制、重新生成操作', (
+  testWidgets('SubtitleAiSummaryView 展示总结结果且不再重复放复制按钮', (
     WidgetTester tester,
   ) async {
-    int copies = 0;
     int regenerates = 0;
     final SubtitleDocument doc = _doc();
     final AiSummary summary = AiSummary(
@@ -311,7 +324,6 @@ void main() {
           summary: summary,
           loading: false,
           error: '',
-          onCopy: () => copies++,
           onRegenerate: () => regenerates++,
         ),
       ),
@@ -326,13 +338,13 @@ void main() {
     expect(find.text('人工智能与风险'), findsOneWidget);
     expect(find.text('人工智能'), findsOneWidget);
 
-    await tester.tap(find.text('复制'));
+    expect(find.text('复制'), findsNothing);
+
     await tester.tap(find.text('重新生成'));
-    expect(copies, 1);
     expect(regenerates, 1);
   });
 
-  testWidgets('SubtitleStyleAnalysisView 展示指标并附带词云与高频词', (
+  testWidgets('SubtitleStyleAnalysisView 展示指标与词云并移除重复的 Top 词统计', (
     WidgetTester tester,
   ) async {
     final SubtitleDocument doc = _doc(
@@ -365,9 +377,9 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('字幕词云'), findsOneWidget);
-    expect(find.textContaining('高频词 Top'), findsOneWidget);
+    expect(find.textContaining('高频词 Top'), findsNothing);
 
-    await tester.tap(find.text('复制'));
+    await tester.tap(find.text('复制指标'));
     expect(copied, isNotNull);
     expect(copied!.totalCues, 4);
   });
