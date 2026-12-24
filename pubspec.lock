@@ -89,14 +89,6 @@ packages:
       url: "https://pub.flutter-io.cn"
     source: hosted
     version: "1.1.8"
-  dbus:
-    dependency: transitive
-    description:
-      name: dbus
-      sha256: fe6b46eae35441227e9e750656d06a4f40c230fe96e4390da7d7ebc69a60f0b3
-      url: "https://pub.flutter-io.cn"
-    source: hosted
-    version: "0.8.1"
   dio:
     dependency: "direct main"
     description:
@@ -197,22 +189,6 @@ packages:
       url: "https://pub.flutter-io.cn"
     source: hosted
     version: "18.2.1"
-  google_mlkit_commons:
-    dependency: transitive
-    description:
-      name: google_mlkit_commons
-      sha256: "58b969da65027b6242afb38b944f5a0d3f6b90305b29d70b0cca3048a50b4263"
-      url: "https://pub.flutter-io.cn"
-    source: hosted
-    version: "1.0.3"
-  google_mlkit_text_recognition:
-    dependency: "direct main"
-    description:
-      name: google_mlkit_text_recognition
-      sha256: "546e3e40181af7166d539f44416ff592a88bd12de61625ad9f2ec7166624f12b"
-      url: "https://pub.flutter-io.cn"
-    source: hosted
-    version: "1.0.3"
   hooks:
     dependency: transitive
     description:
@@ -445,14 +421,6 @@ packages:
       url: "https://pub.flutter-io.cn"
     source: hosted
     version: "2.3.1"
-  petitparser:
-    dependency: transitive
-    description:
-      name: petitparser
-      sha256: "2f1564aadb14215e478563b5406cb80729d022158c01dc50c96013c2f7eb4790"
-      url: "https://pub.flutter-io.cn"
-    source: hosted
-    version: "7.1.0"
   platform:
     dependency: transitive
     description:
@@ -698,14 +666,6 @@ packages:
       url: "https://pub.flutter-io.cn"
     source: hosted
     version: "1.4.0"
-  ultralytics_yolo:
-    dependency: "direct main"
-    description:
-      name: ultralytics_yolo
-      sha256: "611e025172d5f5d9368085208e8b171f188afbb02e77a548084ba642c32817f3"
-      url: "https://pub.flutter-io.cn"
-    source: hosted
-    version: "0.9.9"
   url_launcher:
     dependency: "direct main"
     description:
@@ -794,22 +754,6 @@ packages:
       url: "https://pub.flutter-io.cn"
     source: hosted
     version: "15.4.0"
-  wakelock_plus:
-    dependency: transitive
-    description:
-      name: wakelock_plus
-      sha256: "39a1d99085cf3190d41305bca05f0c0d77522f355f7f99bb648ee231192d9d68"
-      url: "https://pub.flutter-io.cn"
-    source: hosted
-    version: "1.8.2"
-  wakelock_plus_platform_interface:
-    dependency: transitive
-    description:
-      name: wakelock_plus_platform_interface
-      sha256: "764c25504562abc8ac3406f5d175f126b276e6ba916c7c2675690b73368ca384"
-      url: "https://pub.flutter-io.cn"
-    source: hosted
-    version: "1.7.0"
   web:
     dependency: transitive
     description:
@@ -866,14 +810,6 @@ packages:
       url: "https://pub.flutter-io.cn"
     source: hosted
     version: "1.1.0"
-  xml:
-    dependency: transitive
-    description:
-      name: xml
-      sha256: "0fe8cc98946def31cbcbc8734aa4067031e6f65ea3a78a508060bfed2200bfeb"
-      url: "https://pub.flutter-io.cn"
-    source: hosted
-    version: "7.1.0"
   yaml:
     dependency: transitive
     description:

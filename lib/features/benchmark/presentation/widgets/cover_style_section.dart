@@ -57,7 +57,7 @@ class CoverStyleSection extends StatelessWidget {
               ? '分析中'
               : (analysis != null ? '已分析' : '待分析'),
           description:
-              '测试版：默认 YOLO26 分割模型输出原图叠加效果（粉=人物掩码，蓝=OCR 文本框，橙=YOLO 其他检测框），点击封面看大图与原始结果。',
+              '离线模型：u2netp 主体分割 + PP-OCRv6 艺术字识别（不联网）。粉=主体掩码，蓝=文字像素掩码，点击封面看大图与识别结果。',
         ),
         const SizedBox(height: 12),
         InfoPanel(
@@ -501,7 +501,7 @@ class _CoverAnalysisView extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               const Text(
-                '粉=人物分割掩码 · 蓝=OCR 文本框 · 橙=YOLO 其他检测框；以下为模型原始输出，未做阈值限制',
+                '粉=主体分割掩码 · 蓝=文字像素掩码（按检测概率图统计真实文字面积，不是矩形框）',
                 style: TextStyle(fontSize: 10.5, color: AppColors.tertiary),
               ),
               const SizedBox(height: 6),
@@ -696,7 +696,7 @@ class _CoverRow extends StatelessWidget {
                   if (result.ok) ...<Widget>[
                     const SizedBox(height: 2),
                     Text(
-                      'OCR ${result.textBlocks} 块 / ${result.textRects.length} 行 · YOLO ${result.detections.length} 个框'
+                      'OCR ${result.textBlocks} 块 / ${result.textRects.length} 行 / ${result.textChars} 字'
                       '${result.maskWidth > 0 ? ' · 掩码 ${result.maskWidth}×${result.maskHeight}' : ''}',
                       style: const TextStyle(
                         fontSize: 9,
@@ -734,9 +734,6 @@ class _CoverDebugSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final List<CoverDetection> dets = List<CoverDetection>.from(
-      result.detections,
-    )..sort((CoverDetection a, CoverDetection b) => b.score.compareTo(a.score));
     return SafeArea(
       top: false,
       child: ConstrainedBox(
@@ -770,7 +767,7 @@ class _CoverDebugSheet extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                '模型：${modelName.isEmpty ? 'yolo26n-seg' : modelName}',
+                '模型：${modelName.isEmpty ? 'u2netp + PP-OCRv6 small' : modelName}',
                 style: const TextStyle(fontSize: 10.5, color: AppColors.tertiary),
               ),
               const SizedBox(height: 10),
@@ -809,25 +806,23 @@ class _CoverDebugSheet extends StatelessWidget {
                 spacing: 12,
                 runSpacing: 5,
                 children: const <Widget>[
-                  _OverlayLegend(color: AppColors.pink, label: '人物分割掩码'),
+                  _OverlayLegend(color: AppColors.pink, label: '主体分割掩码'),
                   _OverlayLegend(
                     color: Color(0xFF2F6FED),
-                    label: 'OCR 文本框',
+                    label: '文字像素掩码',
                   ),
-                  _OverlayLegend(color: Color(0xFFFF8A00), label: 'YOLO 其他框'),
                 ],
               ),
               const SizedBox(height: 12),
               _DebugLine(
-                '人物 ${pct(result.personRatio)} · 文字 ${pct(result.textRatio)} · 背景 ${pct(result.backgroundRatio)}'
+                '主体 ${pct(result.personRatio)} · 文字 ${pct(result.textRatio)} · 背景 ${pct(result.backgroundRatio)}'
                 '${result.position.isEmpty ? '' : ' · ${result.position}'}',
               ),
               _DebugLine(
-                'YOLO 检测框：${result.detections.length} 个'
-                '${dets.isEmpty ? '' : '（${dets.map((CoverDetection d) => '${d.label} ${(d.score * 100).round()}%').join('，')}）'}',
+                '主体掩码：${result.maskWidth}×${result.maskHeight}，位图 ${result.maskBits.length} 字符',
               ),
               _DebugLine(
-                '人物掩码：${result.maskWidth}×${result.maskHeight}，位图 ${result.maskBits.length} 字符',
+                '文字像素掩码：${result.textMaskWidth}×${result.textMaskHeight}，位图 ${result.textMaskBits.length} 字符',
               ),
               _DebugLine(
                 'OCR：${result.textBlocks} 块 / ${result.textRects.length} 行 / ${result.textChars} 字',
@@ -864,7 +859,7 @@ class _CoverDebugSheet extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               const Text(
-                'YOLO 原始检测框（坐标归一化 0–1）',
+                'OCR 识别文本与文本框',
                 style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w800,
@@ -872,19 +867,19 @@ class _CoverDebugSheet extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 5),
-              if (dets.isEmpty)
+              if (result.textRects.isEmpty)
                 const Text(
-                  '（没有检测框）',
+                  '（没有识别到文字）',
                   style: TextStyle(fontSize: 11, color: AppColors.tertiary),
                 )
               else
-                for (final CoverDetection d in dets.take(24))
+                for (int i = 0; i < result.textRects.length; i++)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 3),
                     child: Text(
-                      '${d.label}  ${(d.score * 100).round()}%  '
-                      '[${d.rect.left.toStringAsFixed(2)}, ${d.rect.top.toStringAsFixed(2)}, '
-                      '${d.rect.right.toStringAsFixed(2)}, ${d.rect.bottom.toStringAsFixed(2)}]',
+                      '${i < result.recognizedText.split('\n').length ? result.recognizedText.split('\n')[i] : ''}  '
+                      '[${result.textRects[i].left.toStringAsFixed(2)}, ${result.textRects[i].top.toStringAsFixed(2)}, '
+                      '${result.textRects[i].right.toStringAsFixed(2)}, ${result.textRects[i].bottom.toStringAsFixed(2)}]',
                       style: const TextStyle(
                         fontSize: 10.5,
                         color: AppColors.muted,
@@ -959,83 +954,63 @@ class _CoverOverlayPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // 人物分割掩码（半透明粉色）
-    if (result.maskWidth > 0 &&
-        result.maskHeight > 0 &&
-        result.maskBits.isNotEmpty) {
-      try {
-        final Uint8List bits = base64Decode(result.maskBits);
-        final int mw = result.maskWidth;
-        final int mh = result.maskHeight;
-        final double cw = size.width / mw;
-        final double ch = size.height / mh;
-        final Path path = Path();
-        for (int y = 0; y < mh; y++) {
-          for (int x = 0; x < mw; x++) {
-            final int idx = y * mw + x;
-            final int byteIdx = idx >> 3;
-            if (byteIdx >= bits.length) continue;
-            if ((bits[byteIdx] & (1 << (idx & 7))) != 0) {
-              path.addRect(
-                Rect.fromLTWH(x * cw, y * ch, cw + 0.6, ch + 0.6),
-              );
-            }
+    _drawMaskBits(
+      canvas,
+      size,
+      result.maskBits,
+      result.maskWidth,
+      result.maskHeight,
+      AppColors.pink,
+      0.46,
+    );
+    _drawMaskBits(
+      canvas,
+      size,
+      result.textMaskBits,
+      result.textMaskWidth,
+      result.textMaskHeight,
+      const Color(0xFF2F6FED),
+      0.44,
+    );
+  }
+
+  void _drawMaskBits(
+    Canvas canvas,
+    Size size,
+    String base64Bits,
+    int mw,
+    int mh,
+    Color color,
+    double alpha,
+  ) {
+    if (mw <= 0 || mh <= 0 || base64Bits.isEmpty) return;
+    try {
+      final Uint8List bits = base64Decode(base64Bits);
+      final double cw = size.width / mw;
+      final double ch = size.height / mh;
+      final Path path = Path();
+      for (int y = 0; y < mh; y++) {
+        for (int x = 0; x < mw; x++) {
+          final int idx = y * mw + x;
+          final int byteIdx = idx >> 3;
+          if (byteIdx >= bits.length) continue;
+          if ((bits[byteIdx] & (1 << (idx & 7))) != 0) {
+            path.addRect(Rect.fromLTWH(x * cw, y * ch, cw + 0.35, ch + 0.35));
           }
         }
-        if (!path.getBounds().isEmpty) {
-          canvas.drawPath(
-            path,
-            Paint()..color = AppColors.pink.withValues(alpha: 0.46),
-          );
-        }
-      } catch (_) {}
-    }
-
-    // OCR 文本框（半透明蓝色填充 + 蓝色描边）
-    for (final CoverRect r in result.textRects) {
-      final Rect rect = Rect.fromLTRB(
-        r.left * size.width,
-        r.top * size.height,
-        r.right * size.width,
-        r.bottom * size.height,
-      );
-      canvas.drawRect(
-        rect,
-        Paint()..color = const Color(0xFF2F6FED).withValues(alpha: 0.2),
-      );
-      canvas.drawRect(
-        rect,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1
-          ..color = const Color(0xFF2F6FED),
-      );
-    }
-
-    // YOLO 检测框：人物粉、其他橙
-    for (final CoverDetection d in result.detections) {
-      final Rect rect = Rect.fromLTRB(
-        d.rect.left * size.width,
-        d.rect.top * size.height,
-        d.rect.right * size.width,
-        d.rect.bottom * size.height,
-      );
-      final bool isPerson = d.label == 'person';
-      final Color color = isPerson ? AppColors.pink : const Color(0xFFFF8A00);
-      canvas.drawRect(
-        rect,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = isPerson ? 1.6 : 1.2
-          ..color = color,
-      );
-    }
+      }
+      if (!path.getBounds().isEmpty) {
+        canvas.drawPath(
+          path,
+          Paint()..color = color.withValues(alpha: alpha),
+        );
+      }
+    } catch (_) {}
   }
 
   @override
   bool shouldRepaint(covariant _CoverOverlayPainter oldDelegate) =>
       oldDelegate.result.bvid != result.bvid ||
       oldDelegate.result.maskBits != result.maskBits ||
-      oldDelegate.result.textRects.length != result.textRects.length ||
-      oldDelegate.result.detections.length != result.detections.length;
+      oldDelegate.result.textMaskBits != result.textMaskBits;
 }

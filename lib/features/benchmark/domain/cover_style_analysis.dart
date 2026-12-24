@@ -2,8 +2,8 @@ import 'dart:math' as math;
 
 /// 一张封面的风格分析结果。
 ///
-/// 人物占比来自 YOLO26 实例分割掩码；文字占比来自 ML Kit 中文 OCR
-/// 文本框面积；背景为两者之外的剩余画面。
+/// 主体占比来自 u2netp 分割掩码；文字占比来自 PP-OCRv6 检测框并集；
+/// 背景为两者之外的剩余画面。
 class CoverStyleResult {
   const CoverStyleResult({
     required this.bvid,
@@ -22,6 +22,9 @@ class CoverStyleResult {
     this.maskWidth = 0,
     this.maskHeight = 0,
     this.maskBits = '',
+    this.textMaskWidth = 0,
+    this.textMaskHeight = 0,
+    this.textMaskBits = '',
     this.recognizedText = '',
     this.ok = true,
     this.note = '',
@@ -52,6 +55,11 @@ class CoverStyleResult {
   final int maskWidth;
   final int maskHeight;
   final String maskBits;
+
+  /// 文字像素掩码：来自 PP-OCRv6 检测概率图，用于展示真实文字笔画区域。
+  final int textMaskWidth;
+  final int textMaskHeight;
+  final String textMaskBits;
   final String recognizedText;
   final bool ok;
   final String note;
@@ -75,6 +83,9 @@ class CoverStyleResult {
     'maskWidth': maskWidth,
     'maskHeight': maskHeight,
     'maskBits': maskBits,
+    'textMaskWidth': textMaskWidth,
+    'textMaskHeight': textMaskHeight,
+    'textMaskBits': textMaskBits,
     'recognizedText': recognizedText,
     'ok': ok,
     'note': note,
@@ -118,6 +129,9 @@ class CoverStyleResult {
       maskWidth: (json['maskWidth'] as num?)?.toInt() ?? 0,
       maskHeight: (json['maskHeight'] as num?)?.toInt() ?? 0,
       maskBits: '${json['maskBits'] ?? ''}',
+      textMaskWidth: (json['textMaskWidth'] as num?)?.toInt() ?? 0,
+      textMaskHeight: (json['textMaskHeight'] as num?)?.toInt() ?? 0,
+      textMaskBits: '${json['textMaskBits'] ?? ''}',
       recognizedText: '${json['recognizedText'] ?? ''}',
       ok: json['ok'] != false,
       note: '${json['note'] ?? ''}',
@@ -154,7 +168,7 @@ class CoverRect {
   );
 }
 
-/// YOLO 检测框（测试版会把所有类别都画出来，方便核对模型实际输出）。
+/// 历史调试字段：早期 YOLO 检测框，新离线方案不再产出。
 class CoverDetection {
   const CoverDetection({
     required this.label,
