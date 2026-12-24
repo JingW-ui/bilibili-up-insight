@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -55,7 +57,7 @@ class CoverStyleSection extends StatelessWidget {
               ? '分析中'
               : (analysis != null ? '已分析' : '待分析'),
           description:
-              '本地 YOLO26 分割人物 + ML Kit 识别文字，统计人物 / 文字 / 背景占比与主色，生成可直接复制给 AI 的封面设计规范。',
+              '测试版：默认 YOLO26 分割模型输出原图叠加效果（粉=人物掩码，蓝=OCR 文本框，橙=YOLO 其他检测框），点击封面看大图与原始结果。',
         ),
         const SizedBox(height: 12),
         InfoPanel(
@@ -254,7 +256,8 @@ class _CoverAnalysisView extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                '${analysis.scopeName} · ${analysis.successCount}/${analysis.results.length} 张有效 · ${analysis.saturationLabel}',
+                '${analysis.scopeName} · ${analysis.successCount}/${analysis.results.length} 张有效'
+                '${analysis.modelName.isEmpty ? '' : ' · ${analysis.modelName}'}',
                 style: const TextStyle(
                   fontSize: 10.5,
                   color: AppColors.muted,
@@ -489,7 +492,7 @@ class _CoverAnalysisView extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               const Text(
-                '逐张封面数据',
+                '逐张封面数据（点击封面查看分割叠加大图）',
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w800,
@@ -498,12 +501,12 @@ class _CoverAnalysisView extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               const Text(
-                '人物占比来自分割掩码，文字占比来自 OCR 文本框',
+                '粉=人物分割掩码 · 蓝=OCR 文本框 · 橙=YOLO 其他检测框；以下为模型原始输出，未做阈值限制',
                 style: TextStyle(fontSize: 10.5, color: AppColors.tertiary),
               ),
               const SizedBox(height: 6),
               for (final CoverStyleResult r in analysis.results)
-                _CoverRow(result: r),
+                _CoverRow(result: r, modelName: analysis.modelName),
             ],
           ),
         ),
@@ -603,72 +606,436 @@ class _ColorChip extends StatelessWidget {
 }
 
 class _CoverRow extends StatelessWidget {
-  const _CoverRow({required this.result});
+  const _CoverRow({required this.result, required this.modelName});
 
   final CoverStyleResult result;
+  final String modelName;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.white,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        builder: (BuildContext ctx) => _CoverDebugSheet(
+          result: result,
+          modelName: modelName,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            SizedBox(
+              width: 116,
+              child: AspectRatio(
+                aspectRatio: 16 / 9,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: <Widget>[
+                      if (result.pic.isEmpty)
+                        const ColoredBox(color: Color(0xFFE7ECF0))
+                      else
+                        CachedImage(
+                          result.pic,
+                          fit: BoxFit.cover,
+                          cacheWidth: 320,
+                          errorBuilder:
+                              (
+                                BuildContext context,
+                                Object error,
+                                StackTrace? stack,
+                              ) => const ColoredBox(color: Color(0xFFE7ECF0)),
+                        ),
+                      IgnorePointer(
+                        child: CustomPaint(
+                          painter: _CoverOverlayPainter(result),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    result.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.ink,
+                      height: 1.35,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    result.ok
+                        ? '人物 ${pct(result.personRatio)} · 文字 ${pct(result.textRatio)} · 背景 ${pct(result.backgroundRatio)}'
+                              '${result.position.isEmpty ? '' : ' · ${result.position}'}'
+                        : '分析失败：${result.note.isEmpty ? '未知错误' : result.note}',
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      color: result.ok ? AppColors.muted : AppColors.pinkDark,
+                      height: 1.4,
+                    ),
+                  ),
+                  if (result.ok) ...<Widget>[
+                    const SizedBox(height: 2),
+                    Text(
+                      'OCR ${result.textBlocks} 块 / ${result.textRects.length} 行 · YOLO ${result.detections.length} 个框'
+                      '${result.maskWidth > 0 ? ' · 掩码 ${result.maskWidth}×${result.maskHeight}' : ''}',
+                      style: const TextStyle(
+                        fontSize: 9,
+                        color: AppColors.tertiary,
+                        height: 1.35,
+                      ),
+                    ),
+                    if (result.note.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        result.note,
+                        style: const TextStyle(
+                          fontSize: 9,
+                          color: AppColors.pinkDark,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CoverDebugSheet extends StatelessWidget {
+  const _CoverDebugSheet({required this.result, required this.modelName});
+
+  final CoverStyleResult result;
+  final String modelName;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<CoverDetection> dets = List<CoverDetection>.from(
+      result.detections,
+    )..sort((CoverDetection a, CoverDetection b) => b.score.compareTo(a.score));
+    return SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(context).size.height * 0.88,
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.borderSoft,
+                    borderRadius: BorderRadius.circular(100),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                result.title,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.ink,
+                  height: 1.35,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '模型：${modelName.isEmpty ? 'yolo26n-seg' : modelName}',
+                style: const TextStyle(fontSize: 10.5, color: AppColors.tertiary),
+              ),
+              const SizedBox(height: 10),
+              AspectRatio(
+                aspectRatio: 16 / 9,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: <Widget>[
+                      if (result.pic.isEmpty)
+                        const ColoredBox(color: Color(0xFFE7ECF0))
+                      else
+                        CachedImage(
+                          result.pic,
+                          fit: BoxFit.cover,
+                          cacheWidth: 1080,
+                          errorBuilder:
+                              (
+                                BuildContext context,
+                                Object error,
+                                StackTrace? stack,
+                              ) => const ColoredBox(color: Color(0xFFE7ECF0)),
+                        ),
+                      IgnorePointer(
+                        child: CustomPaint(
+                          painter: _CoverOverlayPainter(result),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 12,
+                runSpacing: 5,
+                children: const <Widget>[
+                  _OverlayLegend(color: AppColors.pink, label: '人物分割掩码'),
+                  _OverlayLegend(
+                    color: Color(0xFF2F6FED),
+                    label: 'OCR 文本框',
+                  ),
+                  _OverlayLegend(color: Color(0xFFFF8A00), label: 'YOLO 其他框'),
+                ],
+              ),
+              const SizedBox(height: 12),
+              _DebugLine(
+                '人物 ${pct(result.personRatio)} · 文字 ${pct(result.textRatio)} · 背景 ${pct(result.backgroundRatio)}'
+                '${result.position.isEmpty ? '' : ' · ${result.position}'}',
+              ),
+              _DebugLine(
+                'YOLO 检测框：${result.detections.length} 个'
+                '${dets.isEmpty ? '' : '（${dets.map((CoverDetection d) => '${d.label} ${(d.score * 100).round()}%').join('，')}）'}',
+              ),
+              _DebugLine(
+                '人物掩码：${result.maskWidth}×${result.maskHeight}，位图 ${result.maskBits.length} 字符',
+              ),
+              _DebugLine(
+                'OCR：${result.textBlocks} 块 / ${result.textRects.length} 行 / ${result.textChars} 字',
+              ),
+              if (result.note.isNotEmpty)
+                _DebugLine(result.note, color: AppColors.pinkDark),
+              const SizedBox(height: 8),
+              const Text(
+                'OCR 原始文本',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.ink,
+                ),
+              ),
+              const SizedBox(height: 5),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF7F9FB),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: SelectableText(
+                  result.recognizedText.isEmpty
+                      ? '（识别结果为空）'
+                      : result.recognizedText,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.ink,
+                    height: 1.55,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'YOLO 原始检测框（坐标归一化 0–1）',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.ink,
+                ),
+              ),
+              const SizedBox(height: 5),
+              if (dets.isEmpty)
+                const Text(
+                  '（没有检测框）',
+                  style: TextStyle(fontSize: 11, color: AppColors.tertiary),
+                )
+              else
+                for (final CoverDetection d in dets.take(24))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Text(
+                      '${d.label}  ${(d.score * 100).round()}%  '
+                      '[${d.rect.left.toStringAsFixed(2)}, ${d.rect.top.toStringAsFixed(2)}, '
+                      '${d.rect.right.toStringAsFixed(2)}, ${d.rect.bottom.toStringAsFixed(2)}]',
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        color: AppColors.muted,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DebugLine extends StatelessWidget {
+  const _DebugLine(this.text, {this.color});
+
+  final String text;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          SizedBox(
-            width: 82,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(7),
-              child: AspectRatio(
-                aspectRatio: 16 / 9,
-                child: result.pic.isEmpty
-                    ? const ColoredBox(color: Color(0xFFE7ECF0))
-                    : CachedImage(
-                        result.pic,
-                        fit: BoxFit.cover,
-                        cacheWidth: 240,
-                        errorBuilder:
-                            (
-                              BuildContext context,
-                              Object error,
-                              StackTrace? stack,
-                            ) => const ColoredBox(color: Color(0xFFE7ECF0)),
-                      ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  result.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.ink,
-                    height: 1.35,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  result.ok
-                      ? '人物 ${pct(result.personRatio)} · 文字 ${pct(result.textRatio)} · 背景 ${pct(result.backgroundRatio)}'
-                            '${result.position.isEmpty ? '' : ' · ${result.position}'}'
-                      : '分析失败：${result.note.isEmpty ? '未知错误' : result.note}',
-                  style: TextStyle(
-                    fontSize: 9.5,
-                    color: result.ok ? AppColors.muted : AppColors.pinkDark,
-                    height: 1.4,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 11,
+          color: color ?? AppColors.ink,
+          height: 1.45,
+        ),
       ),
     );
   }
+}
+
+class _OverlayLegend extends StatelessWidget {
+  const _OverlayLegend({required this.color, required this.label});
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.5),
+            border: Border.all(color: color),
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 10, color: AppColors.muted),
+        ),
+      ],
+    );
+  }
+}
+
+class _CoverOverlayPainter extends CustomPainter {
+  _CoverOverlayPainter(this.result);
+
+  final CoverStyleResult result;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // 人物分割掩码（半透明粉色）
+    if (result.maskWidth > 0 &&
+        result.maskHeight > 0 &&
+        result.maskBits.isNotEmpty) {
+      try {
+        final Uint8List bits = base64Decode(result.maskBits);
+        final int mw = result.maskWidth;
+        final int mh = result.maskHeight;
+        final double cw = size.width / mw;
+        final double ch = size.height / mh;
+        final Path path = Path();
+        for (int y = 0; y < mh; y++) {
+          for (int x = 0; x < mw; x++) {
+            final int idx = y * mw + x;
+            final int byteIdx = idx >> 3;
+            if (byteIdx >= bits.length) continue;
+            if ((bits[byteIdx] & (1 << (idx & 7))) != 0) {
+              path.addRect(
+                Rect.fromLTWH(x * cw, y * ch, cw + 0.6, ch + 0.6),
+              );
+            }
+          }
+        }
+        if (!path.getBounds().isEmpty) {
+          canvas.drawPath(
+            path,
+            Paint()..color = AppColors.pink.withValues(alpha: 0.46),
+          );
+        }
+      } catch (_) {}
+    }
+
+    // OCR 文本框（半透明蓝色填充 + 蓝色描边）
+    for (final CoverRect r in result.textRects) {
+      final Rect rect = Rect.fromLTRB(
+        r.left * size.width,
+        r.top * size.height,
+        r.right * size.width,
+        r.bottom * size.height,
+      );
+      canvas.drawRect(
+        rect,
+        Paint()..color = const Color(0xFF2F6FED).withValues(alpha: 0.2),
+      );
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1
+          ..color = const Color(0xFF2F6FED),
+      );
+    }
+
+    // YOLO 检测框：人物粉、其他橙
+    for (final CoverDetection d in result.detections) {
+      final Rect rect = Rect.fromLTRB(
+        d.rect.left * size.width,
+        d.rect.top * size.height,
+        d.rect.right * size.width,
+        d.rect.bottom * size.height,
+      );
+      final bool isPerson = d.label == 'person';
+      final Color color = isPerson ? AppColors.pink : const Color(0xFFFF8A00);
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = isPerson ? 1.6 : 1.2
+          ..color = color,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CoverOverlayPainter oldDelegate) =>
+      oldDelegate.result.bvid != result.bvid ||
+      oldDelegate.result.maskBits != result.maskBits ||
+      oldDelegate.result.textRects.length != result.textRects.length ||
+      oldDelegate.result.detections.length != result.detections.length;
 }

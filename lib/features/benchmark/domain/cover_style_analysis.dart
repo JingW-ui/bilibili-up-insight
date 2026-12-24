@@ -17,6 +17,12 @@ class CoverStyleResult {
     required this.palette,
     required this.textBlocks,
     required this.textChars,
+    this.textRects = const <CoverRect>[],
+    this.detections = const <CoverDetection>[],
+    this.maskWidth = 0,
+    this.maskHeight = 0,
+    this.maskBits = '',
+    this.recognizedText = '',
     this.ok = true,
     this.note = '',
   });
@@ -39,6 +45,14 @@ class CoverStyleResult {
 
   final int textBlocks;
   final int textChars;
+  final List<CoverRect> textRects;
+  final List<CoverDetection> detections;
+
+  /// 人物分割掩码：压缩后的位图，用于在封面上叠加显示。
+  final int maskWidth;
+  final int maskHeight;
+  final String maskBits;
+  final String recognizedText;
   final bool ok;
   final String note;
 
@@ -56,6 +70,12 @@ class CoverStyleResult {
     'palette': palette.map((CoverPaletteColor c) => c.toJson()).toList(),
     'textBlocks': textBlocks,
     'textChars': textChars,
+    'textRects': textRects.map((CoverRect r) => r.toJson()).toList(),
+    'detections': detections.map((CoverDetection d) => d.toJson()).toList(),
+    'maskWidth': maskWidth,
+    'maskHeight': maskHeight,
+    'maskBits': maskBits,
+    'recognizedText': recognizedText,
     'ok': ok,
     'note': note,
   };
@@ -82,10 +102,86 @@ class CoverStyleResult {
           .toList(),
       textBlocks: (json['textBlocks'] as num?)?.toInt() ?? 0,
       textChars: (json['textChars'] as num?)?.toInt() ?? 0,
+      textRects: (json['textRects'] as List<dynamic>? ?? const <dynamic>[])
+          .whereType<Map>()
+          .map((Map e) => CoverRect.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+      detections:
+          (json['detections'] as List<dynamic>? ?? const <dynamic>[])
+              .whereType<Map>()
+              .map(
+                (Map e) => CoverDetection.fromJson(
+                  Map<String, dynamic>.from(e),
+                ),
+              )
+              .toList(),
+      maskWidth: (json['maskWidth'] as num?)?.toInt() ?? 0,
+      maskHeight: (json['maskHeight'] as num?)?.toInt() ?? 0,
+      maskBits: '${json['maskBits'] ?? ''}',
+      recognizedText: '${json['recognizedText'] ?? ''}',
       ok: json['ok'] != false,
       note: '${json['note'] ?? ''}',
     );
   }
+}
+
+/// 归一化矩形（0–1），用于在封面上叠加显示文本框/检测框。
+class CoverRect {
+  const CoverRect({
+    required this.left,
+    required this.top,
+    required this.right,
+    required this.bottom,
+  });
+
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'left': left,
+    'top': top,
+    'right': right,
+    'bottom': bottom,
+  };
+
+  factory CoverRect.fromJson(Map<String, dynamic> json) => CoverRect(
+    left: (json['left'] as num?)?.toDouble() ?? 0,
+    top: (json['top'] as num?)?.toDouble() ?? 0,
+    right: (json['right'] as num?)?.toDouble() ?? 0,
+    bottom: (json['bottom'] as num?)?.toDouble() ?? 0,
+  );
+}
+
+/// YOLO 检测框（测试版会把所有类别都画出来，方便核对模型实际输出）。
+class CoverDetection {
+  const CoverDetection({
+    required this.label,
+    required this.score,
+    required this.rect,
+  });
+
+  final String label;
+  final double score;
+  final CoverRect rect;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'label': label,
+    'score': score,
+    'rect': rect.toJson(),
+  };
+
+  factory CoverDetection.fromJson(Map<String, dynamic> json) => CoverDetection(
+    label: '${json['label'] ?? ''}',
+    score: (json['score'] as num?)?.toDouble() ?? 0,
+    rect:
+        json['rect'] is Map
+            ? CoverRect.fromJson(
+              Map<String, dynamic>.from(json['rect'] as Map),
+            )
+            : const CoverRect(left: 0, top: 0, right: 0, bottom: 0),
+  );
 }
 
 class CoverPaletteColor {
@@ -110,12 +206,14 @@ class CoverStyleAnalysis {
     required this.scopeName,
     required this.at,
     required this.results,
+    this.modelName = '',
   });
 
   final String mid;
   final String scopeName;
   final int at;
   final List<CoverStyleResult> results;
+  final String modelName;
 
   List<CoverStyleResult> get okResults =>
       results.where((CoverStyleResult r) => r.ok).toList();
@@ -267,6 +365,7 @@ class CoverStyleAnalysis {
     'mid': mid,
     'scopeName': scopeName,
     'at': at,
+    'modelName': modelName,
     'results': results.map((CoverStyleResult r) => r.toJson()).toList(),
   };
 
@@ -275,6 +374,7 @@ class CoverStyleAnalysis {
         mid: '${json['mid'] ?? ''}',
         scopeName: '${json['scopeName'] ?? ''}',
         at: (json['at'] as num?)?.toInt() ?? 0,
+        modelName: '${json['modelName'] ?? ''}',
         results: (json['results'] as List<dynamic>? ?? const <dynamic>[])
             .whereType<Map>()
             .map(
