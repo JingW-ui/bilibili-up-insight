@@ -1169,72 +1169,73 @@ class _AiPackageCallout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String sub = hasSubtitle ? '保存至「数据包」· 含当前字幕分析' : '保存至「数据包」';
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.fromLTRB(13, 11, 12, 11),
       decoration: BoxDecoration(
         color: AppColors.pinkSoft,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(14),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: <Widget>[
-          const Row(
-            children: <Widget>[
-              Icon(
-                Icons.auto_awesome_rounded,
-                size: 18,
-                color: AppColors.pinkDark,
-              ),
-              SizedBox(width: 7),
-              Text(
-                'AI 借鉴数据包',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.ink,
-                ),
-              ),
-              Spacer(),
-              Text(
-                '保存至「数据包」',
-                style: TextStyle(
-                  fontSize: 10,
-                  color: AppColors.pinkDark,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
+          const Icon(
+            Icons.auto_awesome_rounded,
+            size: 17,
+            color: AppColors.pinkDark,
           ),
-          if (hasSubtitle) ...<Widget>[
-            const SizedBox(height: 6),
-            const Text(
-              '✓ 将包含当前字幕分析数据',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: AppColors.pinkDark,
-              ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Text(
+                  'AI 借鉴数据包',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.ink,
+                    height: 1.2,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  sub,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 9.5,
+                    color: AppColors.pinkDark,
+                    fontWeight: FontWeight.w600,
+                    height: 1.25,
+                  ),
+                ),
+              ],
             ),
-          ],
-          const SizedBox(height: 14),
+          ),
+          const SizedBox(width: 10),
           SizedBox(
-            width: double.infinity,
-            height: 44,
+            height: 32,
             child: FilledButton.icon(
               onPressed: onTap,
               style: FilledButton.styleFrom(
                 backgroundColor: AppColors.pink,
                 foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 11),
+                minimumSize: const Size(0, 32),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
                 shape: const StadiumBorder(),
                 textStyle: const TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w700,
                 ),
                 elevation: 0,
               ),
-              icon: const Icon(Icons.auto_awesome_rounded, size: 17),
-              label: const Text('生成 AI 借鉴数据包'),
+              icon: const Icon(Icons.auto_awesome_rounded, size: 14),
+              label: const Text('生成数据包'),
             ),
           ),
         ],

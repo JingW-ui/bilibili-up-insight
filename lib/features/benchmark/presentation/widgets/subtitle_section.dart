@@ -161,37 +161,43 @@ class SubtitleSection extends StatelessWidget {
                     style: TextStyle(fontSize: 10.5, color: AppColors.tertiary),
                   ),
                 ],
-                const SizedBox(height: 11),
-                SizedBox(
-                  width: double.infinity,
-                  height: 42,
-                  child: FilledButton.icon(
-                    onPressed: canStart ? onStart : null,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.pink,
-                      foregroundColor: Colors.white,
-                      disabledBackgroundColor: const Color(0xFFF3D5DF),
-                      shape: const StadiumBorder(),
-                      textStyle: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: SizedBox(
+                    height: 34,
+                    child: FilledButton.icon(
+                      onPressed: canStart ? onStart : null,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.pink,
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor: const Color(0xFFF3D5DF),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        minimumSize: const Size(0, 34),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        visualDensity: VisualDensity.compact,
+                        shape: const StadiumBorder(),
+                        textStyle: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        elevation: 0,
                       ),
-                      elevation: 0,
-                    ),
-                    icon: running
-                        ? const SizedBox(
-                            width: 15,
-                            height: 15,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(Icons.subtitles_rounded, size: 17),
-                    label: Text(
-                      running
-                          ? '分析中…'
-                          : (analysis != null ? '重新分析字幕' : '开始分析字幕'),
+                      icon: running
+                          ? const SizedBox(
+                              width: 13,
+                              height: 13,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.subtitles_rounded, size: 15),
+                      label: Text(
+                        running
+                            ? '分析中…'
+                            : (analysis != null ? '重新分析字幕' : '开始分析字幕'),
+                      ),
                     ),
                   ),
                 ),
