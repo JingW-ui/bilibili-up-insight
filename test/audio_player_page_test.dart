@@ -213,12 +213,13 @@ void main() {
       duration: 60,
       track: track,
       cues: <SubtitleCue>[
-        SubtitleCue(from: 0, to: 3, content: '第一句歌词'),
-        SubtitleCue(from: 3, to: 6, content: '第二句歌词'),
-        SubtitleCue(from: 6, to: 9, content: '第三句歌词'),
-        SubtitleCue(from: 9, to: 12, content: '第四句歌词'),
-        SubtitleCue(from: 12, to: 15, content: '第五句歌词'),
-        SubtitleCue(from: 15, to: 18, content: '第六句歌词'),
+        SubtitleCue(from: 0, to: 3, content: '第一句，歌词！'),
+        SubtitleCue(from: 3, to: 6, content: '第二句歌词。'),
+        SubtitleCue(from: 6, to: 9, content: '（掌声）'),
+        SubtitleCue(from: 9, to: 12, content: '第三句歌词……'),
+        SubtitleCue(from: 12, to: 15, content: '第四句歌词'),
+        SubtitleCue(from: 15, to: 18, content: '第五句歌词'),
+        SubtitleCue(from: 18, to: 21, content: '第六句歌词'),
       ],
     );
     const SubtitleSource source = SubtitleSource(
@@ -258,10 +259,12 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // 主播放页展示当前句与相邻歌词，而不是一片空白。
+    // 主播放页展示当前句与相邻歌词，自动去掉标点并过滤舞台提示。
     expect(find.text('第一句歌词'), findsOneWidget);
     expect(find.text('第二句歌词'), findsOneWidget);
     expect(find.text('第三句歌词'), findsOneWidget);
+    expect(find.text('第一句，歌词！'), findsNothing);
+    expect(find.text('（掌声）'), findsNothing);
     expect(find.text('暂无歌词'), findsNothing);
 
     // 点歌词区域进入大屏歌词页，顶部保留迷你歌曲信息与收起入口。
@@ -280,7 +283,7 @@ void main() {
     );
     final Map<dynamic, dynamic> args =
         seekCall.arguments as Map<dynamic, dynamic>;
-    expect(args['positionMs'], 6000);
+    expect(args['positionMs'], 9000);
 
     await tester.tap(find.text('收起'));
     await tester.pump();

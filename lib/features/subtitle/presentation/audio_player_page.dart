@@ -55,6 +55,7 @@ class _AudioPlayerPageState extends ConsumerState<AudioPlayerPage> {
   bool _showFullLyrics = false;
   String? _lyricsBvid;
   SubtitleDocument? _lyricsDoc;
+  List<SubtitleCue> _lyricCues = const <SubtitleCue>[];
   bool _lyricsLoading = false;
   String _lyricsError = '';
   int _lyricsSeq = 0;
@@ -119,6 +120,53 @@ class _AudioPlayerPageState extends ConsumerState<AudioPlayerPage> {
     return null;
   }
 
+  static final RegExp _lyricNoisePattern = RegExp(
+    r'^[\s\[\(（【]*(音乐|掌声|笑声|欢呼声|纯音乐|music|applause|laughter|instrumental|bgm)[\s\]\)）】]*$',
+    caseSensitive: false,
+  );
+  static final RegExp _latinPunctPattern = RegExp(r'[,\.!\?;:"\(\)\[\]\{\}]');
+  static final RegExp _lyricPunctPattern = RegExp(
+    r'[\p{P}\p{S}]',
+    unicode: true,
+  );
+  static final RegExp _apostrophePattern = RegExp(r"(\w)['’](\w)");
+
+  /// 把字幕台词整理成音乐软件里的歌词行：去掉标点、符号和「掌声」等舞台提示。
+  static String _cleanLyricText(String raw) {
+    String text = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (text.isEmpty || _lyricNoisePattern.hasMatch(text)) return '';
+    // 英文标点换成空格，避免把两个单词直接粘在一起。
+    text = text.replaceAll(_latinPunctPattern, ' ');
+    // 保护 don't / it's 这类英文缩写里的撇号。
+    text = text.replaceAllMapped(
+      _apostrophePattern,
+      (Match m) => '${m[1]}\u0001${m[2]}',
+    );
+    text = text.replaceAll(_lyricPunctPattern, '');
+    text = text.replaceAll('\u0001', "'");
+    return text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  static List<SubtitleCue> _lyricsFromCues(List<SubtitleCue> raw) {
+    final List<SubtitleCue> out = <SubtitleCue>[];
+    for (final SubtitleCue cue in raw) {
+      final String text = _cleanLyricText(cue.content);
+      if (text.isEmpty) continue;
+      if (out.isNotEmpty &&
+          out.last.content == text &&
+          (cue.from - out.last.to).abs() < 0.8) {
+        out[out.length - 1] = SubtitleCue(
+          from: out.last.from,
+          to: cue.to > out.last.to ? cue.to : out.last.to,
+          content: text,
+        );
+        continue;
+      }
+      out.add(SubtitleCue(from: cue.from, to: cue.to, content: text));
+    }
+    return out;
+  }
+
   Future<void> _loadLyrics(String bvid, {bool force = false}) async {
     if (bvid.isEmpty) return;
     if (!force &&
@@ -131,6 +179,7 @@ class _AudioPlayerPageState extends ConsumerState<AudioPlayerPage> {
       setState(() {
         _lyricsBvid = bvid;
         _lyricsDoc = null;
+        _lyricCues = const <SubtitleCue>[];
         _lyricsLoading = true;
         _lyricsError = '';
         _showFullLyrics = false;
@@ -187,8 +236,12 @@ class _AudioPlayerPageState extends ConsumerState<AudioPlayerPage> {
       }
     }
     if (!mounted || seq != _lyricsSeq) return;
+    final List<SubtitleCue> lyricCues = _lyricsFromCues(
+      doc?.cues ?? const <SubtitleCue>[],
+    );
     setState(() {
       _lyricsDoc = doc;
+      _lyricCues = lyricCues;
       _lyricsLoading = false;
       _lyricsError = doc == null ? error : '';
     });
@@ -508,13 +561,12 @@ class _AudioPlayerPageState extends ConsumerState<AudioPlayerPage> {
         if (mounted) unawaited(_loadLyrics(current.bvid));
       });
     }
-    final SubtitleDocument? doc =
+    final List<SubtitleCue> cues =
         current != null &&
             current.bvid.isNotEmpty &&
             current.bvid == _lyricsBvid
-        ? _lyricsDoc
-        : null;
-    final List<SubtitleCue> cues = doc?.cues ?? const <SubtitleCue>[];
+        ? _lyricCues
+        : const <SubtitleCue>[];
     final double seconds = player.position.inMilliseconds / 1000.0;
     final int activeCue = _activeCueIndex(cues, seconds);
     final bool lyricsPending =
@@ -1538,10 +1590,9 @@ class _FullLyricsListState extends State<_FullLyricsList> {
     }
     final ScrollPosition position = _controller.position;
     // 列表上下各留了半屏 padding，让任意一行都能滚到视口中央。
-    final double target =
-        (metrics.offsets[index] + metrics.heights[index] / 2)
-            .clamp(0.0, position.maxScrollExtent)
-            .toDouble();
+    final double target = (metrics.offsets[index] + metrics.heights[index] / 2)
+        .clamp(0.0, position.maxScrollExtent)
+        .toDouble();
     if (animate) {
       unawaited(
         _controller.animateTo(
