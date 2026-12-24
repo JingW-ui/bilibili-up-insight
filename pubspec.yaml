@@ -1,7 +1,7 @@
 name: bili_benchmark
 description: "UP主解析 - B站UP主合集、爆款与字幕风格拆解"
 publish_to: 'none'
-version: 1.9.32+49
+version: 1.9.33+50
 
 environment:
   sdk: ^3.13.0
@@ -21,6 +21,8 @@ dependencies:
   sherpa_onnx: ^2.0.4
   webview_flutter: ^4.14.1
   package_info_plus: ^10.2.2
+  ultralytics_yolo: ^0.9.9
+  google_mlkit_text_recognition: ^1.0.3
 
 dev_dependencies:
   flutter_test:

@@ -12,10 +12,12 @@ import '../../ai_package/data/ai_pack_builder.dart';
 import '../../ai_package/domain/ai_pack.dart';
 import '../../ai_package/presentation/pack_preview_sheet.dart';
 import '../../auth/presentation/bilibili_login_page.dart';
+import '../data/cover_style_analyzer.dart';
 import '../data/subtitle_repository.dart';
 import '../data/up_data_repository.dart';
 import '../data/up_profile_repository.dart';
 import '../domain/collection.dart';
+import '../domain/cover_style_analysis.dart';
 import '../domain/month_stats.dart';
 import '../domain/subtitle_analysis.dart';
 import '../domain/up_profile.dart';
@@ -24,6 +26,7 @@ import 'widgets/bench_widgets.dart';
 import 'widgets/collection_detail_sheet.dart';
 import 'widgets/collection_picker_sheet.dart';
 import 'widgets/collections_section.dart';
+import 'widgets/cover_style_section.dart';
 import 'widgets/month_stats_section.dart';
 import 'widgets/recent_videos_section.dart';
 import 'widgets/subtitle_section.dart';
@@ -58,10 +61,22 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
   CollectionInfo? _scopeCollection;
   List<CollectionItem>? _scopeCollectionItems;
 
+  CoverStyleAnalysis? _coverAnalysis;
+  bool _coverRunning = false;
+  int _coverDone = 0;
+  int _coverTotal = 0;
+  String _coverStage = '';
+  String _coverMessage = '';
+  bool _coverMessageIsError = false;
+  int _coverCount = 10;
+
   @override
   void initState() {
     super.initState();
     _analysis = ref.read(subtitleRepositoryProvider).loadAnalysis(widget.mid);
+    _coverAnalysis = ref
+        .read(coverStyleAnalyzerProvider)
+        .loadAnalysis(widget.mid);
     WidgetsBinding.instance.addPostFrameCallback((_) => _bootstrap());
   }
 
@@ -365,6 +380,60 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
     }
   }
 
+  Future<void> _startCoverAnalysis() async {
+    if (_coverRunning) return;
+    final List<UpVideo> vids = _videos?.videos ?? const <UpVideo>[];
+    if (vids.isEmpty) {
+      _toast('还没有可分析的投稿封面，请先等待投稿数据加载完成');
+      return;
+    }
+    final int n = math.min(math.max(_coverCount, 1), vids.length);
+    final List<UpVideo> items = vids.take(n).toList();
+    setState(() {
+      _coverRunning = true;
+      _coverDone = 0;
+      _coverTotal = items.length;
+      _coverStage = '准备开始…';
+      _coverMessage = '';
+      _coverMessageIsError = false;
+    });
+    try {
+      final CoverStyleAnalysis analysis = await ref
+          .read(coverStyleAnalyzerProvider)
+          .analyze(
+            mid: widget.mid,
+            scopeName: '最近 $n 张封面',
+            videos: items,
+            onProgress: (int done, int total, String stage) {
+              if (!mounted) return;
+              setState(() {
+                _coverDone = done;
+                _coverTotal = total;
+                _coverStage = stage;
+              });
+            },
+          );
+      if (!mounted) return;
+      setState(() {
+        _coverRunning = false;
+        _coverAnalysis = analysis;
+        final int failed = analysis.results
+            .where((CoverStyleResult r) => !r.ok)
+            .length;
+        _coverMessage = failed == 0 ? '' : '$failed 张封面分析失败，已跳过。';
+        _coverMessageIsError = false;
+      });
+      _toast('封面风格分析完成：${analysis.successCount}/${analysis.results.length} 张有效');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _coverRunning = false;
+        _coverMessage = e is CoverStyleException ? e.message : '$e';
+        _coverMessageIsError = true;
+      });
+    }
+  }
+
   Future<void> _generatePack() async {
     final UpProfile? profile = ref
         .read(upProfileProvider(widget.mid))
@@ -495,6 +564,23 @@ class _BenchmarkPageState extends ConsumerState<BenchmarkPage> {
                     if (_videos?.videos.isNotEmpty ?? false) ...<Widget>[
                       const SizedBox(height: 18),
                       RecentVideosSection(videos: _videos!.videos),
+                      const SizedBox(height: 22),
+                      CoverStyleSection(
+                        videos: _videos!.videos,
+                        selectedCount: _coverCount,
+                        onCountChanged: (int n) {
+                          if (!mounted) return;
+                          setState(() => _coverCount = n);
+                        },
+                        onStart: _startCoverAnalysis,
+                        analysis: _coverAnalysis,
+                        running: _coverRunning,
+                        done: _coverDone,
+                        total: _coverTotal,
+                        stage: _coverStage,
+                        message: _coverMessage,
+                        messageIsError: _coverMessageIsError,
+                      ),
                     ],
                     const SizedBox(height: 24),
                     const Divider(height: 1, color: AppColors.borderSoft),
