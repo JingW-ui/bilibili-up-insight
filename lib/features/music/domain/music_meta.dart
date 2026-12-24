@@ -281,13 +281,22 @@ class MusicMetaNotifier extends Notifier<Map<String, MusicMeta>> {
 
   void toggleFavorite(MusicTrack track) {
     final MusicMeta base = _baseFromTrack(track);
-    _put(base.copyWith(favorite: !base.favorite));
+    setFavorite(track, !base.favorite);
   }
 
+  /// 在播放页点「喜欢」视为显式收藏，会同步加入音乐库。
   void setFavorite(MusicTrack track, bool favorite) {
     final MusicMeta base = _baseFromTrack(track);
-    if (base.favorite == favorite) return;
-    _put(base.copyWith(favorite: favorite));
+    final bool canAdd = favorite && base.bvid.isNotEmpty && base.cid > 0;
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    _put(
+      base.copyWith(
+        favorite: favorite,
+        inLibrary: canAdd ? true : base.inLibrary,
+        addedAt: canAdd && base.addedAt == 0 ? now : base.addedAt,
+        hiddenFromLibrary: canAdd ? false : base.hiddenFromLibrary,
+      ),
+    );
   }
 
   void markStarted(MusicTrack track, {Duration? duration, Duration? position}) {

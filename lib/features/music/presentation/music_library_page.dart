@@ -27,7 +27,7 @@ extension on _LibraryTab {
   };
 }
 
-/// 音乐库：把已分析过的视频、缓存音频、喜欢和最近播放收进一处。
+/// 音乐库：只展示用户主动加入的曲目，并叠加喜欢、最近播放与本地缓存状态。
 class MusicLibraryPage extends ConsumerStatefulWidget {
   const MusicLibraryPage({super.key});
 

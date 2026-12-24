@@ -371,8 +371,8 @@ void main() {
     );
   });
 
-  test('从音乐库删除后隐藏自动收集的条目，重新加入可恢复', () async {
-    const SubtitleSource song = SubtitleSource(
+  test('字幕分析缓存不会自动进入音乐库，删除后重新加入可恢复', () async {
+    const SubtitleSource analyzed = SubtitleSource(
       bvid: 'BVsong',
       title: '周杰伦《晴天》官方MV',
       owner: 'UP',
@@ -386,7 +386,7 @@ void main() {
         sharedPreferencesProvider.overrideWithValue(prefs),
         localLibraryProvider.overrideWith(
           (Ref ref) async => const LocalLibrary(
-            videos: <SubtitleSource>[song],
+            videos: <SubtitleSource>[analyzed],
             audios: <CachedAudio>[],
           ),
         ),
@@ -396,11 +396,25 @@ void main() {
     final ProviderSubscription<AsyncValue<MusicLibraryData>> sub = container
         .listen<AsyncValue<MusicLibraryData>>(musicLibraryProvider, (_, _) {});
     addTearDown(sub.close);
+    final MusicLibraryData empty = await container.read(
+      musicLibraryProvider.future,
+    );
+    expect(empty.tracks, isEmpty);
+
+    final MusicMetaNotifier meta = container.read(musicMetaProvider.notifier);
+    const MusicTrack track = MusicTrack(
+      bvid: 'BVsong',
+      cid: 11,
+      title: '周杰伦《晴天》官方MV',
+      owner: 'UP',
+      cover: '',
+      durationMs: 269000,
+    );
+    meta.addToLibrary(track);
     final MusicLibraryData before = await container.read(
       musicLibraryProvider.future,
     );
-    final MusicTrack track = before.tracks.single;
-    final MusicMetaNotifier meta = container.read(musicMetaProvider.notifier);
+    expect(before.tracks.single.key, track.key);
 
     meta.removeFromLibrary(track);
     expect(
@@ -447,6 +461,16 @@ void main() {
       cid: 11,
       tracks: <SubtitleTrackOption>[],
     );
+    await _seedLibrary(prefs, <MusicTrack>[
+      const MusicTrack(
+        bvid: 'BVsong',
+        cid: 11,
+        title: '周杰伦《晴天》官方MV',
+        owner: 'UP',
+        cover: '',
+        durationMs: 269000,
+      ),
+    ]);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -513,6 +537,17 @@ void main() {
         tracks: <SubtitleTrackOption>[],
       ),
     ];
+    await _seedLibrary(prefs, <MusicTrack>[
+      for (final SubtitleSource s in songs)
+        MusicTrack(
+          bvid: s.bvid,
+          cid: s.cid,
+          title: s.title,
+          owner: s.owner,
+          cover: s.cover,
+          durationMs: s.duration * 1000,
+        ),
+    ]);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -601,7 +636,7 @@ void main() {
     expect(meta?.hiddenFromLibrary, isTrue);
   });
 
-  test('自动音乐库过滤明显非音乐，手动加入的仍保留', () async {
+  test('字幕/缓存音频不自动进音乐库，显式加入才出现并补全缓存信息', () async {
     const SubtitleSource tutorial = SubtitleSource(
       bvid: 'BVtutorial',
       title: 'Python 入门教程',
@@ -620,13 +655,43 @@ void main() {
       cid: 11,
       tracks: <SubtitleTrackOption>[],
     );
+    const SubtitleSource film = SubtitleSource(
+      bvid: 'BVfilm',
+      title: '电影里的菜都是真的吗？国宴大厨点评美食电影',
+      owner: '影视飓风',
+      cover: '',
+      duration: 952,
+      cid: 12,
+      tracks: <SubtitleTrackOption>[],
+    );
     final ProviderContainer container = ProviderContainer(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
         localLibraryProvider.overrideWith(
           (Ref ref) async => const LocalLibrary(
-            videos: <SubtitleSource>[tutorial, song],
-            audios: <CachedAudio>[],
+            videos: <SubtitleSource>[tutorial, song, film],
+            audios: <CachedAudio>[
+              CachedAudio(
+                path: '/tmp/film.m4a',
+                bvid: 'BVfilm',
+                cid: 12,
+                title: '电影里的菜都是真的吗？国宴大厨点评美食电影',
+                owner: '影视飓风',
+                cover: '',
+                sizeBytes: 2048,
+                cachedAt: 100,
+              ),
+              CachedAudio(
+                path: '/tmp/song.m4a',
+                bvid: 'BVsong',
+                cid: 11,
+                title: '周杰伦《晴天》官方MV',
+                owner: 'UP',
+                cover: '',
+                sizeBytes: 4096,
+                cachedAt: 200,
+              ),
+            ],
           ),
         ),
       ],
@@ -637,11 +702,27 @@ void main() {
     addTearDown(sub.close);
 
     MusicLibraryData data = await container.read(musicLibraryProvider.future);
-    expect(data.tracks.map((MusicTrack t) => t.bvid), <String>['BVsong']);
+    expect(data.tracks, isEmpty);
 
-    container
-        .read(musicMetaProvider.notifier)
-        .addToLibrary(
+    final MusicMetaNotifier meta = container.read(musicMetaProvider.notifier);
+    meta.addToLibrary(
+      const MusicTrack(
+        bvid: 'BVsong',
+        cid: 11,
+        title: '周杰伦《晴天》官方MV',
+        owner: 'UP',
+        cover: '',
+        durationMs: 269000,
+      ),
+    );
+    data = await container.read(musicLibraryProvider.future);
+    expect(data.tracks.length, 1);
+    expect(data.tracks.single.bvid, 'BVsong');
+    expect(data.tracks.single.isCached, isTrue);
+    expect(data.tracks.single.audioPath, '/tmp/song.m4a');
+    expect(data.cachedCount, 1);
+
+    meta.addToLibrary(
       const MusicTrack(
         bvid: 'BVtutorial',
         cid: 10,
@@ -657,7 +738,75 @@ void main() {
       'BVsong',
       'BVtutorial',
     });
+    expect(
+      data.tracks.map((MusicTrack t) => t.bvid),
+      isNot(contains('BVfilm')),
+    );
   });
+
+  test('在播放页点喜欢会把曲目显式加入音乐库', () async {
+    final ProviderContainer container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        localLibraryProvider.overrideWith(
+          (Ref ref) async => const LocalLibrary(
+            videos: <SubtitleSource>[],
+            audios: <CachedAudio>[],
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final ProviderSubscription<AsyncValue<MusicLibraryData>> sub = container
+        .listen<AsyncValue<MusicLibraryData>>(musicLibraryProvider, (_, _) {});
+    addTearDown(sub.close);
+    const MusicTrack track = MusicTrack(
+      bvid: 'BVsingle',
+      cid: 21,
+      title: '单曲播放页里的歌',
+      owner: 'UP',
+      cover: '',
+      durationMs: 1000,
+    );
+    final MusicMetaNotifier meta = container.read(musicMetaProvider.notifier);
+    meta.setFavorite(track, true);
+    expect(meta.metaFor(track.key)?.inLibrary, isTrue);
+    expect(meta.metaFor(track.key)?.favorite, isTrue);
+    expect(meta.metaFor(track.key)?.addedAt, greaterThan(0));
+
+    MusicLibraryData data = await container.read(musicLibraryProvider.future);
+    expect(data.tracks.single.key, track.key);
+    expect(data.favorites.single.key, track.key);
+
+    meta.setFavorite(track, false);
+    data = await container.read(musicLibraryProvider.future);
+    expect(data.tracks.length, 1);
+    expect(data.favorites, isEmpty);
+  });
+}
+
+Future<void> _seedLibrary(
+  SharedPreferences prefs,
+  List<MusicTrack> tracks,
+) async {
+  await prefs.setString(
+    'music_meta_v1',
+    jsonEncode(<Map<String, dynamic>>[
+      for (final MusicTrack t in tracks)
+        MusicMeta(
+          key: t.key,
+          bvid: t.bvid,
+          cid: t.cid,
+          title: t.title,
+          owner: t.owner,
+          cover: t.cover,
+          durationMs: t.durationMs,
+          inLibrary: true,
+          addedAt: 1000,
+          mediaKind: t.mediaKind,
+        ).toJson(),
+    ]),
+  );
 }
 
 class _FakeMusicSourceRepository extends MusicSourceRepository {
