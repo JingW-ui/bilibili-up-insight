@@ -411,18 +411,33 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      '▶ ${fmtCount(item.play)} · 弹幕 ${fmtCount(item.danmaku)} · ${fmtDate(item.pubdate)}',
-                      style: const TextStyle(
-                        fontSize: 9.5,
-                        color: AppColors.tertiary,
-                      ),
+                    Row(
+                      children: <Widget>[
+                        const Icon(
+                          Icons.play_arrow_rounded,
+                          size: 13,
+                          color: AppColors.tertiary,
+                        ),
+                        const SizedBox(width: 2),
+                        Flexible(
+                          child: Text(
+                            '${fmtCount(item.play)} · 弹幕 ${fmtCount(item.danmaku)} · ${fmtDate(item.pubdate)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 9.5,
+                              color: AppColors.tertiary,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     if (!_selectionMode) ...<Widget>[
                       const SizedBox(height: 4),
                       VideoCardActions(
                         compact: true,
                         collapseSecondary: true,
+                        keepDanmaku: true,
                         bvid: item.bvid,
                         title: item.title,
                         cover: item.pic,

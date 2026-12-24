@@ -27,8 +27,9 @@ class VideoCardMenuAction {
 /// 加入音乐不要求先下载音频：先解析 bvid 对应的 cid 写入音乐库，
 /// 真正播放时再由播放器按需缓存音频。
 ///
-/// 传 `collapseSecondary: true` 时只保留「字幕」快捷入口，弹幕、音乐与
-/// `extraMenuActions` 一起收进右侧「更多」菜单，适合信息密集的合集列表。
+/// 传 `collapseSecondary: true` 时只保留「字幕」快捷入口（加 `keepDanmaku: true`
+/// 再保留「弹幕」），音乐与 `extraMenuActions` 一起收进右侧「更多」菜单，
+/// 适合信息密集的合集列表。
 class VideoCardActions extends ConsumerStatefulWidget {
   const VideoCardActions({
     super.key,
@@ -41,6 +42,7 @@ class VideoCardActions extends ConsumerStatefulWidget {
     this.inSheet = false,
     this.onNavigate,
     this.collapseSecondary = false,
+    this.keepDanmaku = false,
     this.extraMenuActions = const <VideoCardMenuAction>[],
   });
 
@@ -57,6 +59,7 @@ class VideoCardActions extends ConsumerStatefulWidget {
   final bool inSheet;
   final void Function(BuildContext context, String location)? onNavigate;
   final bool collapseSecondary;
+  final bool keepDanmaku;
   final List<VideoCardMenuAction> extraMenuActions;
 
   @override
@@ -233,11 +236,12 @@ class _VideoCardActionsState extends ConsumerState<VideoCardActions> {
     final bool enabled = _enabled;
     final List<VideoCardMenuAction> actions = <VideoCardMenuAction>[
       ...widget.extraMenuActions,
-      VideoCardMenuAction(
-        label: '弹幕分析',
-        icon: Icons.forum_outlined,
-        onTap: enabled ? () => _go('/danmaku/${widget.bvid}$suffix') : null,
-      ),
+      if (!widget.keepDanmaku)
+        VideoCardMenuAction(
+          label: '弹幕分析',
+          icon: Icons.forum_outlined,
+          onTap: enabled ? () => _go('/danmaku/${widget.bvid}$suffix') : null,
+        ),
       VideoCardMenuAction(
         label: added ? '已在音乐库' : '加入音乐',
         icon: added ? Icons.check_circle_rounded : Icons.library_music_outlined,
@@ -376,6 +380,7 @@ class _VideoCardActionsState extends ConsumerState<VideoCardActions> {
         children: <Widget>[
           subtitle,
           SizedBox(width: gap),
+          if (widget.keepDanmaku) ...<Widget>[danmaku, SizedBox(width: gap)],
           more,
         ],
       );
