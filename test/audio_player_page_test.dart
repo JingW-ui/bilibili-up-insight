@@ -1,4 +1,9 @@
+import 'dart:convert';
+
 import 'package:bili_benchmark/core/storage/preferences.dart';
+import 'package:bili_benchmark/features/benchmark/domain/subtitle_analysis.dart';
+import 'package:bili_benchmark/features/subtitle/data/subtitle_extract_repository.dart';
+import 'package:bili_benchmark/features/subtitle/domain/subtitle_document.dart';
 import 'package:bili_benchmark/features/subtitle/presentation/audio_player_page.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -88,7 +93,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 30));
   }
 
+  void usePhoneViewport(WidgetTester tester) {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.75;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+  }
+
   testWidgets('音频播放页自动播放并支持暂停、倍速、喜欢与菜单导出', (WidgetTester tester) async {
+    usePhoneViewport(tester);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
@@ -109,6 +122,7 @@ void main() {
     expect(find.text('测试 UP'), findsOneWidget);
     expect(find.text('0:00'), findsOneWidget);
     expect(find.text('1:00'), findsOneWidget);
+    expect(find.text('暂无歌词'), findsOneWidget);
     expect(calls.any((MethodCall c) => c.method == 'load'), isTrue);
     expect(calls.any((MethodCall c) => c.method == 'play'), isTrue);
     expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
@@ -160,6 +174,7 @@ void main() {
   });
 
   testWidgets('更多菜单可以结束播放并停止原生播放器', (WidgetTester tester) async {
+    usePhoneViewport(tester);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
@@ -180,5 +195,97 @@ void main() {
     await settle(tester);
     expect(calls.any((MethodCall c) => c.method == 'stop'), isTrue);
     expect(find.text('还没有正在播放的内容'), findsOneWidget);
+  });
+
+  testWidgets('播放页展示同步歌词，支持展开全屏歌词与点击定位', (WidgetTester tester) async {
+    usePhoneViewport(tester);
+    const SubtitleTrackOption track = SubtitleTrackOption(
+      lan: 'zh-CN',
+      lanDoc: '中文（自动生成）',
+      isAi: true,
+      subtitleUrl: 'https://example.invalid/sub.json',
+    );
+    const SubtitleDocument doc = SubtitleDocument(
+      bvid: 'BV1lyrics',
+      title: '测试歌词',
+      owner: '测试 UP',
+      cover: '',
+      duration: 60,
+      track: track,
+      cues: <SubtitleCue>[
+        SubtitleCue(from: 0, to: 3, content: '第一句歌词'),
+        SubtitleCue(from: 3, to: 6, content: '第二句歌词'),
+        SubtitleCue(from: 6, to: 9, content: '第三句歌词'),
+        SubtitleCue(from: 9, to: 12, content: '第四句歌词'),
+        SubtitleCue(from: 12, to: 15, content: '第五句歌词'),
+        SubtitleCue(from: 15, to: 18, content: '第六句歌词'),
+      ],
+    );
+    const SubtitleSource source = SubtitleSource(
+      bvid: 'BV1lyrics',
+      title: '测试歌词',
+      owner: '测试 UP',
+      cover: '',
+      duration: 60,
+      cid: 1,
+      tracks: <SubtitleTrackOption>[track],
+    );
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      SubtitleExtractRepository.metaCacheKey: jsonEncode(<String, dynamic>{
+        'BV1lyrics': <String, dynamic>{...source.toJson(), 'ts': 1},
+      }),
+      SubtitleExtractRepository.fullCacheKey: jsonEncode(<String, dynamic>{
+        'BV1lyrics|zh-CN': <String, dynamic>{...doc.toJson(), 'ts': 1},
+      }),
+    });
+    prefs = await SharedPreferences.getInstance();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: const MaterialApp(
+          home: AudioPlayerPage(
+            audioPath: '/tmp/test.m4a',
+            bvid: 'BV1lyrics',
+            title: '测试歌词',
+            owner: '测试 UP',
+            durationMs: 60000,
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // 主播放页展示当前句与相邻歌词，而不是一片空白。
+    expect(find.text('第一句歌词'), findsOneWidget);
+    expect(find.text('第二句歌词'), findsOneWidget);
+    expect(find.text('第三句歌词'), findsOneWidget);
+    expect(find.text('暂无歌词'), findsNothing);
+
+    // 点歌词区域进入大屏歌词页，顶部保留迷你歌曲信息与收起入口。
+    await tester.tap(find.text('第一句歌词'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('收起'), findsOneWidget);
+    expect(find.text('第一句歌词'), findsOneWidget);
+    expect(find.text('第三句歌词'), findsOneWidget);
+
+    // 点击某句歌词可跳到对应时间。
+    await tester.tap(find.text('第三句歌词'));
+    await settle(tester);
+    final MethodCall seekCall = calls.firstWhere(
+      (MethodCall c) => c.method == 'seek',
+    );
+    final Map<dynamic, dynamic> args =
+        seekCall.arguments as Map<dynamic, dynamic>;
+    expect(args['positionMs'], 6000);
+
+    await tester.tap(find.text('收起'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('收起'), findsNothing);
+    expect(find.text('第一句歌词'), findsOneWidget);
   });
 }

@@ -56,6 +56,8 @@ class _AudioPlayerPageState extends ConsumerState<AudioPlayerPage> {
   String? _lyricsBvid;
   SubtitleDocument? _lyricsDoc;
   bool _lyricsLoading = false;
+  String _lyricsError = '';
+  int _lyricsSeq = 0;
 
   @override
   void initState() {
@@ -117,21 +119,90 @@ class _AudioPlayerPageState extends ConsumerState<AudioPlayerPage> {
     return null;
   }
 
-  Future<void> _loadLyrics(String bvid) async {
-    if (_lyricsLoading || _lyricsBvid == bvid) return;
-    _lyricsLoading = true;
+  Future<void> _loadLyrics(String bvid, {bool force = false}) async {
+    if (bvid.isEmpty) return;
+    if (!force &&
+        _lyricsBvid == bvid &&
+        (_lyricsLoading || _lyricsDoc != null)) {
+      return;
+    }
+    final int seq = ++_lyricsSeq;
+    if (mounted) {
+      setState(() {
+        _lyricsBvid = bvid;
+        _lyricsDoc = null;
+        _lyricsLoading = true;
+        _lyricsError = '';
+        _showFullLyrics = false;
+      });
+    }
+    final SubtitleExtractRepository repo = ref.read(
+      subtitleExtractRepositoryProvider,
+    );
     SubtitleDocument? doc;
+    String error = '';
     try {
-      doc = _pickCachedDoc(ref.read(subtitleExtractRepositoryProvider), bvid);
+      doc = _pickCachedDoc(repo, bvid);
     } catch (_) {
       doc = null;
     }
-    if (!mounted) return;
+    if (doc == null) {
+      try {
+        final SubtitleSource source = await repo.fetchSource(bvid);
+        final List<SubtitleTrackOption> tracks =
+            List<SubtitleTrackOption>.of(source.tracks)
+              ..removeWhere(
+                (SubtitleTrackOption t) =>
+                    t.lan.startsWith('local-') || t.subtitleUrl.isEmpty,
+              )
+              ..sort(
+                (SubtitleTrackOption a, SubtitleTrackOption b) =>
+                    a.preferenceRank.compareTo(b.preferenceRank),
+              );
+        SubtitleDocument? partial;
+        for (final SubtitleTrackOption track in tracks) {
+          if (!mounted || seq != _lyricsSeq) return;
+          try {
+            final SubtitleDocument candidate = await repo.fetchDocument(
+              source,
+              track,
+              force: true,
+            );
+            if (candidate.cues.isEmpty) continue;
+            if (!candidate.isIncomplete) {
+              doc = candidate;
+              break;
+            }
+            partial ??= candidate;
+          } catch (_) {
+            // 单个字幕轨失败时尝试下一条。
+          }
+        }
+        doc ??= partial;
+        if (doc == null && tracks.isNotEmpty) {
+          error = '字幕下载失败，请稍后重试';
+        }
+      } catch (_) {
+        error = '歌词获取失败，请检查网络后重试';
+      }
+    }
+    if (!mounted || seq != _lyricsSeq) return;
     setState(() {
-      _lyricsBvid = bvid;
       _lyricsDoc = doc;
       _lyricsLoading = false;
+      _lyricsError = doc == null ? error : '';
     });
+  }
+
+  Future<void> _openSubtitleForLyrics(MusicTrack track) async {
+    if (track.bvid.isEmpty) return;
+    await Navigator.of(context, rootNavigator: true).push<void>(
+      MaterialPageRoute<void>(
+        builder: (BuildContext context) =>
+            SubtitleViewerPage(bvid: track.bvid, initialTitle: track.title),
+      ),
+    );
+    if (mounted) unawaited(_loadLyrics(track.bvid, force: true));
   }
 
   int _activeCueIndex(List<SubtitleCue> cues, double seconds) {
@@ -437,12 +508,20 @@ class _AudioPlayerPageState extends ConsumerState<AudioPlayerPage> {
         if (mounted) unawaited(_loadLyrics(current.bvid));
       });
     }
-    final SubtitleDocument? doc = current != null && current.bvid == _lyricsBvid
+    final SubtitleDocument? doc =
+        current != null &&
+            current.bvid.isNotEmpty &&
+            current.bvid == _lyricsBvid
         ? _lyricsDoc
         : null;
     final List<SubtitleCue> cues = doc?.cues ?? const <SubtitleCue>[];
     final double seconds = player.position.inMilliseconds / 1000.0;
     final int activeCue = _activeCueIndex(cues, seconds);
+    final bool lyricsPending =
+        _lyricsLoading ||
+        (current != null &&
+            current.bvid.isNotEmpty &&
+            current.bvid != _lyricsBvid);
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -463,11 +542,12 @@ class _AudioPlayerPageState extends ConsumerState<AudioPlayerPage> {
                       player,
                       current,
                       controller,
-                      doc,
                       cues,
                       seconds,
                       activeCue,
                       favorite,
+                      lyricsPending,
+                      _lyricsError,
                     ),
             ),
           ],
@@ -633,11 +713,12 @@ class _AudioPlayerPageState extends ConsumerState<AudioPlayerPage> {
     MusicPlayerState player,
     MusicTrack track,
     MusicPlayerController controller,
-    SubtitleDocument? doc,
     List<SubtitleCue> cues,
     double seconds,
     int activeCue,
     bool favorite,
+    bool lyricsPending,
+    String lyricsError,
   ) {
     final double sliderMax = player.duration.inMilliseconds > 0
         ? player.duration.inMilliseconds.toDouble()
@@ -650,12 +731,16 @@ class _AudioPlayerPageState extends ConsumerState<AudioPlayerPage> {
         ? Duration(milliseconds: _dragMs.round())
         : player.position;
     final bool hasLyrics = cues.isNotEmpty;
+    final bool lyricsMode = _showFullLyrics && hasLyrics;
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final double coverSize = math
             .min(constraints.maxWidth - 72, constraints.maxHeight * 0.38)
             .clamp(190.0, 320.0)
+            .toDouble();
+        final double lyricsListHeight = (constraints.maxHeight - 260)
+            .clamp(200.0, 430.0)
             .toDouble();
         return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(24, 4, 24, 18),
@@ -668,104 +753,136 @@ class _AudioPlayerPageState extends ConsumerState<AudioPlayerPage> {
               child: Column(
                 children: <Widget>[
                   const SizedBox(height: 4),
-                  SizedBox(
-                    height: coverSize + 18,
-                    child: _showFullLyrics && hasLyrics
-                        ? _buildFullLyrics(cues, activeCue)
-                        : GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: hasLyrics
-                                ? () => setState(() => _showFullLyrics = true)
-                                : null,
-                            child: Center(
-                              child: Container(
-                                width: coverSize,
-                                height: coverSize,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(22),
-                                  boxShadow: const <BoxShadow>[
-                                    BoxShadow(
-                                      color: Color(0x12000000),
-                                      blurRadius: 28,
-                                      offset: Offset(0, 12),
-                                    ),
-                                  ],
+                  if (lyricsMode) ...<Widget>[
+                    _buildLyricsHeader(track),
+                    const SizedBox(height: 4),
+                    SizedBox(
+                      height: lyricsListHeight,
+                      child: _FullLyricsList(
+                        cues: cues,
+                        activeIndex: activeCue,
+                        onSeek: (double from) {
+                          unawaited(
+                            ref
+                                .read(musicPlayerProvider.notifier)
+                                .seek(
+                                  Duration(milliseconds: (from * 1000).round()),
                                 ),
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(22),
-                                  child: _Cover(
-                                    url: track.cover,
-                                    placeholderColor: const Color(0xFFF2F2F4),
-                                  ),
+                          );
+                        },
+                      ),
+                    ),
+                  ] else ...<Widget>[
+                    SizedBox(
+                      height: coverSize + 18,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: hasLyrics
+                            ? () => setState(() => _showFullLyrics = true)
+                            : null,
+                        child: Center(
+                          child: Container(
+                            width: coverSize,
+                            height: coverSize,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(22),
+                              boxShadow: const <BoxShadow>[
+                                BoxShadow(
+                                  color: Color(0x12000000),
+                                  blurRadius: 28,
+                                  offset: Offset(0, 12),
                                 ),
+                              ],
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(22),
+                              child: _Cover(
+                                url: track.cover,
+                                placeholderColor: const Color(0xFFF2F2F4),
                               ),
                             ),
                           ),
-                  ),
-                  const SizedBox(height: 14),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                track.displayTitle,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.ink,
-                                  height: 1.3,
-                                ),
-                              ),
-                              const SizedBox(height: 5),
-                              Text(
-                                track.owner.trim().isEmpty
-                                    ? '未知 UP 主'
-                                    : track.owner.trim(),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  color: AppColors.muted,
-                                ),
-                              ),
-                            ],
-                          ),
                         ),
-                        const SizedBox(width: 8),
-                        IconButton(
-                          tooltip: favorite ? '取消喜欢' : '喜欢',
-                          onPressed: () => ref
-                              .read(musicMetaProvider.notifier)
-                              .toggleFavorite(track),
-                          padding: const EdgeInsets.all(4),
-                          constraints: const BoxConstraints(
-                            minWidth: 38,
-                            minHeight: 38,
-                          ),
-                          icon: Icon(
-                            favorite
-                                ? Icons.favorite_rounded
-                                : Icons.favorite_border_rounded,
-                            size: 22,
-                            color: favorite ? AppColors.pink : AppColors.muted,
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
-                  if (hasLyrics && !_showFullLyrics) ...<Widget>[
-                    const SizedBox(height: 12),
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => setState(() => _showFullLyrics = true),
-                      child: _buildLyricPreview(cues, activeCue),
+                    const SizedBox(height: 14),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  track.displayTitle,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.ink,
+                                    height: 1.3,
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Text(
+                                  track.owner.trim().isEmpty
+                                      ? '未知 UP 主'
+                                      : track.owner.trim(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    color: AppColors.muted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton(
+                            tooltip: favorite ? '取消喜欢' : '喜欢',
+                            onPressed: () => ref
+                                .read(musicMetaProvider.notifier)
+                                .toggleFavorite(track),
+                            padding: const EdgeInsets.all(4),
+                            constraints: const BoxConstraints(
+                              minWidth: 38,
+                              minHeight: 38,
+                            ),
+                            icon: Icon(
+                              favorite
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              size: 22,
+                              color: favorite
+                                  ? AppColors.pink
+                                  : AppColors.muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 168,
+                      child: hasLyrics
+                          ? GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () =>
+                                  setState(() => _showFullLyrics = true),
+                              child: _CompactLyrics(
+                                cues: cues,
+                                activeIndex: activeCue,
+                              ),
+                            )
+                          : _buildLyricsPlaceholder(
+                              track,
+                              lyricsPending,
+                              lyricsError,
+                            ),
                     ),
                   ],
                   const Spacer(),
@@ -944,89 +1061,156 @@ class _AudioPlayerPageState extends ConsumerState<AudioPlayerPage> {
     );
   }
 
-  Widget _buildLyricPreview(List<SubtitleCue> cues, int activeCue) {
-    final int index = activeCue < 0 ? 0 : activeCue.clamp(0, cues.length - 1);
-    final String line = cues[index].content.trim();
-    final String? next = index + 1 < cues.length
-        ? cues[index + 1].content.trim()
-        : null;
-    return SizedBox(
-      height: 46,
+  Widget _buildLyricsHeader(MusicTrack track) {
+    return Row(
+      children: <Widget>[
+        ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: SizedBox(
+            width: 42,
+            height: 42,
+            child: _Cover(
+              url: track.cover,
+              placeholderColor: const Color(0xFFF2F2F4),
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(
+                track.displayTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.ink,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                track.owner.trim().isEmpty ? '未知 UP 主' : track.owner.trim(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
+              ),
+            ],
+          ),
+        ),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => _showFullLyrics = false),
+          child: const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  '收起',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.tertiary,
+                  ),
+                ),
+                SizedBox(width: 1),
+                Icon(
+                  Icons.keyboard_arrow_up_rounded,
+                  size: 16,
+                  color: AppColors.tertiary,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLyricsPlaceholder(MusicTrack track, bool loading, String error) {
+    if (loading) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: AppColors.tertiary,
+              ),
+            ),
+            SizedBox(height: 9),
+            Text(
+              '正在加载歌词…',
+              style: TextStyle(fontSize: 12, color: AppColors.tertiary),
+            ),
+          ],
+        ),
+      );
+    }
+    String title = '暂无歌词';
+    String subtitle = '该视频没有可用字幕，可在字幕页生成';
+    String? actionLabel;
+    VoidCallback? action;
+    if (error.isNotEmpty) {
+      title = '歌词加载失败';
+      subtitle = error;
+      actionLabel = '重试';
+      action = () => unawaited(_loadLyrics(track.bvid, force: true));
+    } else if (track.bvid.isEmpty) {
+      subtitle = '本地音频暂无关联的视频字幕';
+    } else {
+      actionLabel = '去字幕页生成';
+      action = () => unawaited(_openSubtitleForLyrics(track));
+    }
+    return Center(
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           Text(
-            line,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
+            title,
             style: const TextStyle(
               fontSize: 13.5,
               fontWeight: FontWeight.w700,
               color: AppColors.ink,
             ),
           ),
-          if (next != null && next.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 4),
+          Text(
+            subtitle,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 11.5,
+              color: AppColors.tertiary,
+              height: 1.35,
+            ),
+          ),
+          if (actionLabel != null && action != null) ...<Widget>[
             const SizedBox(height: 4),
-            Text(
-              next,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 11.5, color: AppColors.tertiary),
+            TextButton(
+              onPressed: action,
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.pinkDark,
+                minimumSize: const Size(0, 28),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+                textStyle: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              child: Text(actionLabel),
             ),
           ],
         ],
       ),
-    );
-  }
-
-  Widget _buildFullLyrics(List<SubtitleCue> cues, int activeCue) {
-    return Column(
-      children: <Widget>[
-        Row(
-          children: <Widget>[
-            const Text(
-              '字幕歌词',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: AppColors.muted,
-              ),
-            ),
-            const Spacer(),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => setState(() => _showFullLyrics = false),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                child: Text(
-                  '收起',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.tertiary,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        Expanded(
-          child: _LyricsList(
-            cues: cues,
-            activeIndex: activeCue,
-            onSeek: (double from) {
-              unawaited(
-                ref
-                    .read(musicPlayerProvider.notifier)
-                    .seek(Duration(milliseconds: (from * 1000).round())),
-              );
-            },
-          ),
-        ),
-      ],
     );
   }
 }
@@ -1173,8 +1357,116 @@ class _SmallControl extends StatelessWidget {
   }
 }
 
-class _LyricsList extends StatefulWidget {
-  const _LyricsList({
+class _CompactLyrics extends StatelessWidget {
+  const _CompactLyrics({required this.cues, required this.activeIndex});
+
+  final List<SubtitleCue> cues;
+  final int activeIndex;
+
+  @override
+  Widget build(BuildContext context) {
+    final int center = activeIndex < 0
+        ? 0
+        : activeIndex.clamp(0, cues.length - 1);
+    Widget row(int offset) {
+      final int index = center + offset;
+      if (index < 0 || index >= cues.length) {
+        return SizedBox(height: offset == 0 ? 48 : 30);
+      }
+      final String text = cues[index].content.trim();
+      if (offset == 0) {
+        return SizedBox(
+          height: 48,
+          child: Center(
+            child: Text(
+              text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 17.5,
+                fontWeight: FontWeight.w800,
+                color: AppColors.ink,
+                height: 1.25,
+              ),
+            ),
+          ),
+        );
+      }
+      final int distance = offset.abs();
+      final Color color = distance == 1
+          ? AppColors.muted.withValues(alpha: 0.9)
+          : AppColors.tertiary.withValues(alpha: 0.62);
+      return SizedBox(
+        height: 30,
+        child: Center(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: distance == 1 ? 13.5 : 13,
+              fontWeight: FontWeight.w500,
+              color: color,
+              height: 1.3,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return ClipRect(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 260),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          layoutBuilder: (Widget? current, List<Widget> previous) => Stack(
+            alignment: Alignment.center,
+            children: <Widget>[...previous, ?current],
+          ),
+          transitionBuilder: (Widget child, Animation<double> animation) {
+            return FadeTransition(
+              opacity: animation,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.08),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: child,
+              ),
+            );
+          },
+          child: SizedBox(
+            key: ValueKey<int>(center),
+            height: 168,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[row(-2), row(-1), row(0), row(1), row(2)],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LyricMetrics {
+  const _LyricMetrics({
+    required this.heights,
+    required this.offsets,
+    required this.total,
+  });
+
+  final List<double> heights;
+  final List<double> offsets;
+  final double total;
+}
+
+class _FullLyricsList extends StatefulWidget {
+  const _FullLyricsList({
     required this.cues,
     required this.activeIndex,
     required this.onSeek,
@@ -1185,72 +1477,150 @@ class _LyricsList extends StatefulWidget {
   final ValueChanged<double> onSeek;
 
   @override
-  State<_LyricsList> createState() => _LyricsListState();
+  State<_FullLyricsList> createState() => _FullLyricsListState();
 }
 
-class _LyricsListState extends State<_LyricsList> {
-  late List<GlobalKey> _keys;
-  int _lastScrolled = -1;
+class _FullLyricsListState extends State<_FullLyricsList> {
+  final ScrollController _controller = ScrollController();
+  _LyricMetrics? _metrics;
+  int _lastScrolled = -99;
+  List<SubtitleCue>? _lastCues;
+  double _lastWidth = 0;
 
   @override
-  void initState() {
-    super.initState();
-    _keys = List<GlobalKey>.generate(widget.cues.length, (_) => GlobalKey());
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToActive());
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
   }
 
-  @override
-  void didUpdateWidget(covariant _LyricsList oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.cues.length != widget.cues.length) {
-      _keys = List<GlobalKey>.generate(widget.cues.length, (_) => GlobalKey());
-      _lastScrolled = -1;
+  static TextStyle _style(bool active) => active
+      ? const TextStyle(
+          fontSize: 18,
+          fontWeight: FontWeight.w800,
+          color: AppColors.ink,
+          height: 1.35,
+        )
+      : TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w500,
+          color: AppColors.tertiary.withValues(alpha: 0.82),
+          height: 1.5,
+        );
+
+  _LyricMetrics _measure(double width, int activeIndex) {
+    final double maxWidth = math.max(80.0, width - 24);
+    final List<double> heights = <double>[];
+    final List<double> offsets = <double>[];
+    double y = 0;
+    for (int i = 0; i < widget.cues.length; i++) {
+      final bool active = i == activeIndex;
+      final String text = widget.cues[i].content.trim();
+      final TextPainter painter = TextPainter(
+        text: TextSpan(text: text.isEmpty ? ' ' : text, style: _style(active)),
+        textDirection: TextDirection.ltr,
+        textAlign: TextAlign.center,
+        maxLines: 3,
+      )..layout(maxWidth: maxWidth);
+      final double h = painter.height + (active ? 26 : 22);
+      heights.add(h);
+      offsets.add(y);
+      y += h;
     }
-    if (oldWidget.activeIndex != widget.activeIndex) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToActive());
-    }
+    return _LyricMetrics(heights: heights, offsets: offsets, total: y);
   }
 
-  void _scrollToActive() {
-    if (!mounted) return;
+  void _scrollToActive({required bool animate}) {
+    if (!mounted || !_controller.hasClients) return;
+    final _LyricMetrics? metrics = _metrics;
     final int index = widget.activeIndex;
-    if (index < 0 || index >= _keys.length || index == _lastScrolled) return;
-    _lastScrolled = index;
-    final BuildContext? ctx = _keys[index].currentContext;
-    if (ctx == null) return;
-    Scrollable.ensureVisible(
-      ctx,
-      alignment: 0.42,
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
-    );
+    if (metrics == null || index < 0 || index >= metrics.offsets.length) {
+      return;
+    }
+    final ScrollPosition position = _controller.position;
+    // 列表上下各留了半屏 padding，让任意一行都能滚到视口中央。
+    final double target =
+        (metrics.offsets[index] + metrics.heights[index] / 2)
+            .clamp(0.0, position.maxScrollExtent)
+            .toDouble();
+    if (animate) {
+      unawaited(
+        _controller.animateTo(
+          target,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    } else {
+      _controller.jumpTo(target);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return ListView.builder(
-      padding: const EdgeInsets.symmetric(vertical: 70),
-      physics: const BouncingScrollPhysics(),
-      itemCount: widget.cues.length,
-      itemBuilder: (BuildContext context, int i) {
-        final SubtitleCue cue = widget.cues[i];
-        final bool active = i == widget.activeIndex;
-        return GestureDetector(
-          key: _keys[i],
-          behavior: HitTestBehavior.opaque,
-          onTap: () => widget.onSeek(cue.from),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(
-              cue.content.trim(),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: active ? 15.5 : 13,
-                fontWeight: active ? FontWeight.w800 : FontWeight.w500,
-                color: active ? AppColors.ink : AppColors.tertiary,
-                height: 1.45,
-              ),
-            ),
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final double width = constraints.maxWidth;
+        final double viewport = constraints.maxHeight;
+        final _LyricMetrics metrics = _measure(width, widget.activeIndex);
+        _metrics = metrics;
+        final bool reset =
+            !identical(widget.cues, _lastCues) || width != _lastWidth;
+        final bool activeChanged = widget.activeIndex != _lastScrolled;
+        if (reset || activeChanged) {
+          final bool jump = reset || _lastScrolled < 0;
+          _lastCues = widget.cues;
+          _lastWidth = width;
+          _lastScrolled = widget.activeIndex;
+          WidgetsBinding.instance.addPostFrameCallback(
+            (_) => _scrollToActive(animate: !jump),
+          );
+        }
+        return ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (Rect bounds) => const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: <Color>[
+              Color(0x00FFFFFF),
+              Color(0xFFFFFFFF),
+              Color(0xFFFFFFFF),
+              Color(0x00FFFFFF),
+            ],
+            stops: <double>[0.0, 0.18, 0.82, 1.0],
+          ).createShader(bounds),
+          child: ListView.builder(
+            controller: _controller,
+            physics: const BouncingScrollPhysics(),
+            padding: EdgeInsets.only(top: viewport / 2, bottom: viewport / 2),
+            itemCount: widget.cues.length,
+            itemBuilder: (BuildContext context, int i) {
+              final bool active = i == widget.activeIndex;
+              final SubtitleCue cue = widget.cues[i];
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => widget.onSeek(cue.from),
+                child: SizedBox(
+                  height: metrics.heights[i],
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: AnimatedDefaultTextStyle(
+                        duration: const Duration(milliseconds: 240),
+                        curve: Curves.easeOut,
+                        style: _style(active),
+                        textAlign: TextAlign.center,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        child: Text(
+                          cue.content.trim(),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
         );
       },
