@@ -291,4 +291,93 @@ void main() {
     expect(find.text('收起'), findsNothing);
     expect(find.text('第一句歌词'), findsOneWidget);
   });
+
+  testWidgets('全屏歌词支持滑动到中间句并定位播放', (WidgetTester tester) async {
+    usePhoneViewport(tester);
+    const SubtitleTrackOption track = SubtitleTrackOption(
+      lan: 'zh-CN',
+      lanDoc: '中文（自动生成）',
+      isAi: true,
+      subtitleUrl: 'https://example.invalid/sub.json',
+    );
+    const SubtitleDocument doc = SubtitleDocument(
+      bvid: 'BV1lyricsScroll',
+      title: '滑动歌词',
+      owner: '测试 UP',
+      cover: '',
+      duration: 60,
+      track: track,
+      cues: <SubtitleCue>[
+        SubtitleCue(from: 0, to: 3, content: '第一句歌词'),
+        SubtitleCue(from: 3, to: 6, content: '第二句歌词'),
+        SubtitleCue(from: 6, to: 9, content: '第三句歌词'),
+        SubtitleCue(from: 9, to: 12, content: '第四句歌词'),
+        SubtitleCue(from: 12, to: 15, content: '第五句歌词'),
+        SubtitleCue(from: 15, to: 18, content: '第六句歌词'),
+      ],
+    );
+    const SubtitleSource source = SubtitleSource(
+      bvid: 'BV1lyricsScroll',
+      title: '滑动歌词',
+      owner: '测试 UP',
+      cover: '',
+      duration: 60,
+      cid: 1,
+      tracks: <SubtitleTrackOption>[track],
+    );
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      SubtitleExtractRepository.metaCacheKey: jsonEncode(<String, dynamic>{
+        'BV1lyricsScroll': <String, dynamic>{...source.toJson(), 'ts': 1},
+      }),
+      SubtitleExtractRepository.fullCacheKey: jsonEncode(<String, dynamic>{
+        'BV1lyricsScroll|zh-CN': <String, dynamic>{...doc.toJson(), 'ts': 1},
+      }),
+    });
+    prefs = await SharedPreferences.getInstance();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: const MaterialApp(
+          home: AudioPlayerPage(
+            audioPath: '/tmp/test.m4a',
+            bvid: 'BV1lyricsScroll',
+            title: '滑动歌词',
+            owner: '测试 UP',
+            durationMs: 60000,
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('第一句歌词'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(
+      find.byKey(const ValueKey<String>('fullLyricsList')),
+      findsOneWidget,
+    );
+
+    final int beforeSeeks = calls
+        .where((MethodCall c) => c.method == 'seek')
+        .length;
+    await tester.drag(
+      find.byKey(const ValueKey<String>('fullLyricsList')),
+      const Offset(0, -160),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+
+    final List<MethodCall> seeks = calls
+        .where((MethodCall c) => c.method == 'seek')
+        .toList();
+    expect(seeks.length, beforeSeeks + 1);
+    final Map<dynamic, dynamic> args =
+        seeks.last.arguments as Map<dynamic, dynamic>;
+    expect(args['positionMs'], greaterThan(0));
+    expect(find.text('收起'), findsOneWidget);
+  });
 }
