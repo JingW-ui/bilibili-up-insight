@@ -1,30 +1,37 @@
 #!/usr/bin/env python3
-"""从 C3 定稿 Logo 提取白色主体，重绘 B 站官方粉渐变背景并生成全套安卓图标。"""
+"""从现有品牌图标提取白色主体，使用 B 站官方 App 图标粉渐变生成全套安卓图标。"""
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT.parent / 'logo-review' / 'logo候选B-品牌深粉-F26183.png'
-TOP = (255, 92, 173)      # #FF5CAD 取自 B 站官方新版桌面图标上部
-BOTTOM = (255, 27, 147)   # #FF1B93 取自官方图标下部
-ICON_MARK_RATIO = 0.58    # 白色主体宽度占圆角方形图标宽度
+SRC = ROOT / 'assets' / 'brand' / 'app_icon.png'
+
+# 取自 B 站官方国际版 App 图标（App Store 正式素材）的纵向渐变采样
+TOP = (255, 109, 158)      # #FF6D9E
+BOTTOM = (255, 53, 117)    # #FF3575
+ICON_MARK_RATIO = 0.58     # 白色主体宽度占圆角方形图标宽度
 ADAPTIVE_VISIBLE_RATIO = 2 / 3  # Android 自适应图标可见区域 72dp / 108dp
 
 
 def extract_mark(src: Path) -> Image.Image:
-    """按绿色通道还原白色主体的平滑 alpha，去掉原粉色背景。"""
+    """按行背景色还原白色主体的平滑 alpha，去掉粉色背景。"""
     im = Image.open(src).convert('RGB')
-    # 源图圆角外有一圈白底；裁到粉底内部再提取，避免把画布白边当成主体
-    im = im.crop((100, 100, 930, 930))
+    # 裁掉圆角外区域，只保留粉底内部的标记
+    margin = 56
+    im = im.crop((margin, margin, im.width - margin, im.height - margin))
     w, h = im.size
     out = Image.new('RGBA', (w, h))
     src_px = im.load()
     dst_px = out.load()
     for y in range(h):
+        bg_g = src_px[0, y][1]  # 每行最左侧为纯背景
+        span = max(1, 255 - bg_g)
         for x in range(w):
-            r, g, b = src_px[x, y]
-            # 背景 G≈85~110，白色 G=255；线性还原抗锯齿边缘透明度
-            a = max(0.0, min(1.0, (g - 115.0) / 135.0))
+            g = src_px[x, y][1]
+            a = max(0.0, min(1.0, (g - bg_g) / span))
+            # 去掉极低透明度噪点，避免背景边缘残留
+            if a < 0.01:
+                a = 0.0
             if a > 0:
                 dst_px[x, y] = (255, 255, 255, int(round(a * 255)))
     bbox = out.split()[3].getbbox()
@@ -80,34 +87,11 @@ def make_adaptive_foreground(mark: Image.Image, size: int) -> Image.Image:
     return canvas.resize((size, size), Image.LANCZOS)
 
 
-def save_review(mark: Image.Image) -> None:
-    old = Image.open(SRC).convert('RGBA').resize((340, 340), Image.LANCZOS)
-    new = make_rounded_icon(mark, 340)
-    out = Image.new('RGB', (1200, 440), (255, 255, 255))
-    out.paste(old, (30, 20), old)
-    out.paste(new, (430, 20), new)
-    attach = Path.home() / '.doubao' / 'agent_mode' / 'workspace' / '.sessions' / '38459827896380162' / 'attachments' / 'attachment_1797854331_0'
-    if attach.exists():
-        shot = Image.open(attach).convert('RGB')
-        crop = shot.crop((26, 38, 184, 194)).resize((340, 340), Image.LANCZOS)
-        out.paste(crop, (830, 20))
-    font = ImageFont.truetype('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', 27)
-    d = ImageDraw.Draw(out)
-    d.text((92, 382), '旧版 #F26183', font=font, fill=(60, 60, 60))
-    d.text((442, 382), '新版官方粉渐变', font=font, fill=(60, 60, 60))
-    d.text((886, 382), 'B 站官方参考', font=font, fill=(60, 60, 60))
-    out.save(ROOT.parent / 'logo-review' / 'Logo呼吸感审核对比.png')
-
-
 def main() -> None:
     mark = extract_mark(SRC)
-    master = make_rounded_icon(mark, 1024)
-    (ROOT.parent / 'logo-review' / 'logo候选C-新B站粉-呼吸感-1024.png').parent.mkdir(parents=True, exist_ok=True)
-    master.save(ROOT.parent / 'logo-review' / 'logo候选C-新B站粉-呼吸感-1024.png')
-    save_review(mark)
     # 应用内品牌图
-    make_rounded_icon(mark, 512).save(ROOT / 'assets' / 'brand' / 'app_icon.png')
-    # 启动页圆形/圆角方形标识
+    make_rounded_icon(mark, 512).save(SRC)
+    # 启动页与桌面图标
     densities = {'mdpi': 1, 'hdpi': 1.5, 'xhdpi': 2, 'xxhdpi': 3, 'xxxhdpi': 4}
     for name, scale in densities.items():
         d = ROOT / 'android' / 'app' / 'src' / 'main' / 'res'
@@ -117,7 +101,7 @@ def main() -> None:
         make_adaptive_background(legacy * 9 // 4).save(d / f'mipmap-{name}' / 'ic_launcher_background.png')
         make_adaptive_foreground(mark, legacy * 9 // 4).save(d / f'mipmap-{name}' / 'ic_launcher_foreground.png')
         make_rounded_icon(mark, int(96 * scale)).save(d / f'drawable-{name}' / 'splash_mark.png')
-    print('brand icons generated from', SRC)
+    print('brand icons generated with official gradient #FF6D9E -> #FF3575')
 
 
 if __name__ == '__main__':
