@@ -1574,6 +1574,7 @@ class _FullLyricsListState extends State<_FullLyricsList> {
   bool _autoFollow = true;
   bool _userScrolling = false;
   bool _pullToCollapse = false;
+  bool _browsing = false;
   int? _previewIndex;
   int _lastHapticMs = 0;
 
@@ -1581,15 +1582,18 @@ class _FullLyricsListState extends State<_FullLyricsList> {
   void didUpdateWidget(covariant _FullLyricsList oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(widget.cues, oldWidget.cues)) {
-      _autoFollow = true;
-      _userScrolling = false;
-      _pullToCollapse = false;
-      _previewIndex = null;
+      _resetToFollow();
       _lastScrolled = -99;
       _lastCues = null;
-    } else if (_previewIndex != null && widget.activeIndex == _previewIndex) {
-      _previewIndex = null;
     }
+  }
+
+  void _resetToFollow() {
+    _autoFollow = true;
+    _userScrolling = false;
+    _pullToCollapse = false;
+    _browsing = false;
+    _previewIndex = null;
   }
 
   @override
@@ -1646,12 +1650,9 @@ class _FullLyricsListState extends State<_FullLyricsList> {
     return _LyricMetrics(heights: heights, offsets: offsets, total: y);
   }
 
-  void _scrollToActive({required bool animate}) {
-    if (!mounted || !_controller.hasClients || !_autoFollow || _userScrolling) {
-      return;
-    }
+  void _centerIndex(int index, {required bool animate}) {
+    if (!mounted || !_controller.hasClients) return;
     final _LyricMetrics? metrics = _metrics;
-    final int index = widget.activeIndex;
     if (metrics == null || index < 0 || index >= metrics.offsets.length) {
       return;
     }
@@ -1660,17 +1661,25 @@ class _FullLyricsListState extends State<_FullLyricsList> {
     final double target = (metrics.offsets[index] + metrics.heights[index] / 2)
         .clamp(0.0, position.maxScrollExtent)
         .toDouble();
+    if ((_controller.offset - target).abs() < 0.5) return;
     if (animate) {
       unawaited(
         _controller.animateTo(
           target,
-          duration: const Duration(milliseconds: 320),
+          duration: const Duration(milliseconds: 240),
           curve: Curves.easeOutCubic,
         ),
       );
     } else {
       _controller.jumpTo(target);
     }
+  }
+
+  void _scrollToActive({required bool animate}) {
+    if (!mounted || !_controller.hasClients || !_autoFollow || _userScrolling) {
+      return;
+    }
+    _centerIndex(widget.activeIndex, animate: animate);
   }
 
   int _indexAtOffset(double offset) {
@@ -1703,9 +1712,10 @@ class _FullLyricsListState extends State<_FullLyricsList> {
     final double offset = _controller.offset;
     if (offset < -_collapsePull) _pullToCollapse = true;
     final int next = _indexAtOffset(offset);
-    if (next == _previewIndex) return;
+    final int? previous = _previewIndex;
+    if (next == previous) return;
     setState(() => _previewIndex = next);
-    if (next != widget.activeIndex) _tickHaptic();
+    if (previous != null) _tickHaptic();
   }
 
   bool _onScrollNotification(ScrollNotification notification) {
@@ -1715,7 +1725,13 @@ class _FullLyricsListState extends State<_FullLyricsList> {
         _userScrolling = true;
         _autoFollow = false;
         _pullToCollapse = false;
-        _syncPreviewToScroll();
+        final int next = _controller.hasClients
+            ? _indexAtOffset(_controller.offset)
+            : widget.activeIndex;
+        setState(() {
+          _browsing = true;
+          _previewIndex = next;
+        });
       }
     } else if (notification is ScrollUpdateNotification) {
       if (_userScrolling) _syncPreviewToScroll();
@@ -1728,41 +1744,61 @@ class _FullLyricsListState extends State<_FullLyricsList> {
 
   void _finishUserScroll() {
     if (_pullToCollapse) {
-      _pullToCollapse = false;
-      _previewIndex = null;
-      _autoFollow = true;
+      _resetToFollow();
       widget.onCollapse?.call();
       return;
     }
     final int? preview = _previewIndex;
     if (preview == null || widget.cues.isEmpty) {
-      setState(() => _autoFollow = true);
+      setState(() {
+        _browsing = false;
+        _previewIndex = null;
+        _autoFollow = true;
+      });
       return;
     }
     final int index = preview.clamp(0, widget.cues.length - 1);
-    final bool same = index == widget.activeIndex;
-    setState(() {
-      _autoFollow = true;
-      if (same) _previewIndex = null;
-    });
-    if (same) {
-      _scrollToActive(animate: true);
+    if (index == widget.activeIndex) {
+      // 滑回当前播放句时直接恢复自动跟随，不需要确认。
+      setState(() {
+        _browsing = false;
+        _previewIndex = null;
+        _autoFollow = true;
+      });
+      _centerIndex(index, animate: true);
       return;
     }
-    unawaited(HapticFeedback.lightImpact());
-    widget.onSeek(widget.cues[index].from);
+    // 停在选中句上等待用户点右侧播放按钮确认，不自动跳转。
+    setState(() => _previewIndex = index);
+    _centerIndex(index, animate: true);
   }
 
-  void _seekToCue(int index) {
-    if (index < 0 || index >= widget.cues.length) return;
-    final bool changed = index != widget.activeIndex;
+  void _selectPreview(int index) {
+    if (!_browsing || index < 0 || index >= widget.cues.length) return;
+    if (_previewIndex == index) return;
+    setState(() => _previewIndex = index);
+    _centerIndex(index, animate: true);
     unawaited(HapticFeedback.selectionClick());
+  }
+
+  void _confirmPreview() {
+    final int? preview = _previewIndex;
+    if (!_browsing || preview == null || widget.cues.isEmpty) return;
+    final int index = preview.clamp(0, widget.cues.length - 1);
     setState(() {
-      _previewIndex = changed ? index : null;
+      _browsing = false;
+      _previewIndex = null;
       _autoFollow = true;
       _userScrolling = false;
       _pullToCollapse = false;
     });
+    unawaited(HapticFeedback.lightImpact());
+    widget.onSeek(widget.cues[index].from);
+  }
+
+  void _tapCue(int index) {
+    if (index < 0 || index >= widget.cues.length) return;
+    unawaited(HapticFeedback.selectionClick());
     widget.onSeek(widget.cues[index].from);
   }
 
@@ -1794,7 +1830,8 @@ class _FullLyricsListState extends State<_FullLyricsList> {
             );
           }
         }
-        final int highlight = _previewIndex ?? widget.activeIndex;
+        final bool browsing = _browsing && _previewIndex != null;
+        final int highlight = browsing ? _previewIndex! : widget.activeIndex;
         return NotificationListener<ScrollNotification>(
           onNotification: _onScrollNotification,
           child: ShaderMask(
@@ -1818,10 +1855,13 @@ class _FullLyricsListState extends State<_FullLyricsList> {
               itemCount: widget.cues.length,
               itemBuilder: (BuildContext context, int i) {
                 final bool active = i == highlight;
+                final bool previewActive = browsing && active;
                 final SubtitleCue cue = widget.cues[i];
                 return GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: () => _seekToCue(i),
+                  onTap: browsing
+                      ? (active ? null : () => _selectPreview(i))
+                      : () => _tapCue(i),
                   child: SizedBox(
                     height: metrics.heights[i],
                     child: Center(
@@ -1835,7 +1875,7 @@ class _FullLyricsListState extends State<_FullLyricsList> {
                           vertical: _rowPaddingV,
                         ),
                         decoration: BoxDecoration(
-                          color: active
+                          color: previewActive
                               ? const Color(0x0D111111)
                               : Colors.transparent,
                           borderRadius: BorderRadius.circular(14),
@@ -1844,25 +1884,23 @@ class _FullLyricsListState extends State<_FullLyricsList> {
                           children: <Widget>[
                             SizedBox(
                               width: _sideWidth,
-                              child: Opacity(
-                                opacity: active ? 1 : 0,
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(
-                                      _formatTime(cue.from),
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: AppColors.tertiary.withValues(
-                                          alpha: 0.9,
+                              child: previewActive
+                                  ? Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text(
+                                          _formatTime(cue.from),
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppColors.tertiary
+                                                .withValues(alpha: 0.9),
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  ),
-                                ),
-                              ),
+                                    )
+                                  : null,
                             ),
                             Expanded(
                               child: DefaultTextStyle(
@@ -1877,19 +1915,31 @@ class _FullLyricsListState extends State<_FullLyricsList> {
                             ),
                             SizedBox(
                               width: _sideWidth,
-                              child: Opacity(
-                                opacity: active ? 1 : 0,
-                                child: Align(
-                                  alignment: Alignment.centerRight,
-                                  child: Icon(
-                                    Icons.play_arrow_rounded,
-                                    size: 20,
-                                    color: AppColors.ink.withValues(
-                                      alpha: 0.55,
-                                    ),
-                                  ),
-                                ),
-                              ),
+                              child: previewActive
+                                  ? Align(
+                                      alignment: Alignment.centerRight,
+                                      child: GestureDetector(
+                                        key: const ValueKey<String>(
+                                          'lyricsPreviewPlay',
+                                        ),
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: _confirmPreview,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 8,
+                                          ),
+                                          child: Icon(
+                                            Icons.play_arrow_rounded,
+                                            size: 20,
+                                            color: AppColors.ink.withValues(
+                                              alpha: 0.55,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                  : null,
                             ),
                           ],
                         ),

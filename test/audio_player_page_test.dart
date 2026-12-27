@@ -360,6 +360,11 @@ void main() {
       find.byKey(const ValueKey<String>('fullLyricsList')),
       findsOneWidget,
     );
+    // 普通播放状态只高亮当前句，不显示灰条和播放确认按钮。
+    expect(
+      find.byKey(const ValueKey<String>('lyricsPreviewPlay')),
+      findsNothing,
+    );
 
     final int beforeSeeks = calls
         .where((MethodCall c) => c.method == 'seek')
@@ -371,6 +376,20 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
 
+    // 松手后只停留在预览句并等待确认，不应立刻跳转播放。
+    final List<MethodCall> seeksBeforeConfirm = calls
+        .where((MethodCall c) => c.method == 'seek')
+        .toList();
+    expect(seeksBeforeConfirm.length, beforeSeeks);
+    final Finder previewPlay = find.byKey(
+      const ValueKey<String>('lyricsPreviewPlay'),
+    );
+    expect(previewPlay, findsOneWidget);
+
+    // 点击预览句右侧播放按钮后才真正跳转并播放。
+    await tester.tap(previewPlay);
+    await settle(tester);
+
     final List<MethodCall> seeks = calls
         .where((MethodCall c) => c.method == 'seek')
         .toList();
@@ -378,6 +397,7 @@ void main() {
     final Map<dynamic, dynamic> args =
         seeks.last.arguments as Map<dynamic, dynamic>;
     expect(args['positionMs'], greaterThan(0));
+    expect(previewPlay, findsNothing);
     expect(find.text('收起'), findsOneWidget);
   });
 }
