@@ -59,7 +59,7 @@ void main() {
     await tester.pump();
 
     expect(find.text('头部 UP 主'), findsOneWidget);
-    expect(find.text('36 位'), findsOneWidget);
+    expect(find.text('80 位'), findsOneWidget);
     expect(find.text('影视飓风矩阵'), findsNothing);
     expect(find.text('新晋/涨粉'), findsOneWidget);
     expect(find.text('粉丝'), findsWidgets);
@@ -69,7 +69,7 @@ void main() {
 
     await tester.tap(find.text('科技数码').first);
     await tester.pumpAndSettle();
-    expect(find.text('6 位'), findsOneWidget);
+    expect(find.text('10 位'), findsOneWidget);
     final ScrollableState tabScroll = tester.state<ScrollableState>(
       find.descendant(
         of: find.byKey(const ValueKey<String>('featured-category-tabs')),
@@ -87,10 +87,12 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(find.text('新晋 / 涨粉 UP 主'), findsOneWidget);
+    expect(find.text('40 位'), findsOneWidget);
+    expect(find.text('新晋动态'), findsNothing);
 
     await tester.drag(find.byType(PageView), const Offset(320, 0));
     await tester.pumpAndSettle();
-    expect(find.text('36 位'), findsOneWidget);
+    expect(find.text('80 位'), findsOneWidget);
 
     await tester.tap(find.text('设置').last);
     await tester.pump();

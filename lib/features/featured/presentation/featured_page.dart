@@ -8,9 +8,7 @@ import '../../../core/auth/auth_state.dart';
 import '../../../core/network/relay_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
-import '../../../core/utils/links.dart';
 import '../../../core/widgets/brand_logo.dart';
-import '../../../core/widgets/video_card_actions.dart';
 import '../../auth/presentation/bilibili_login_page.dart';
 import '../data/featured_repository.dart';
 import '../data/rising_repository.dart';
@@ -401,21 +399,16 @@ class _CategoryPageState extends State<_CategoryPage>
             }, childCount: widget.list.length),
           ),
         ),
-        ],
+      ],
     );
   }
 }
 
 class _UpGridCard extends ConsumerWidget {
-  const _UpGridCard({
-    required this.up,
-    required this.loggedIn,
-    this.metricText = '',
-  });
+  const _UpGridCard({required this.up, required this.loggedIn});
 
   final FeaturedUp up;
   final bool loggedIn;
-  final String metricText;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -425,7 +418,6 @@ class _UpGridCard extends ConsumerWidget {
       loggedIn: loggedIn,
       totalViews: stat.asData?.value?.view,
       totalViewsLoading: stat.isLoading,
-      metricText: metricText,
       onTap: () => context.push(
         Uri(
           path: '/up/${up.mid}',
@@ -452,6 +444,24 @@ class _RisingPageState extends ConsumerState<_RisingPage> {
   String _sector = '全部';
   _RisingMetric _metric = _RisingMetric.all;
 
+  List<FeaturedUp> _seedFallback(List<RisingSeed> seeds) {
+    return seeds
+        .map(
+          (RisingSeed seed) => FeaturedUp(
+            mid: seed.mid,
+            name: seed.name,
+            tag: seed.tag,
+            face: seed.face,
+            fans: seed.fans,
+            reason: seed.reason,
+            archiveCount: seed.archiveCount,
+            likes: seed.likes,
+            badge: seed.badge,
+          ),
+        )
+        .toList(growable: false);
+  }
+
   double _snapshotDays(RisingSeed? seed, int nowSec) {
     if (seed == null || seed.snapshotAt <= 0) return 1;
     final double days = (nowSec - seed.snapshotAt) / 86400.0;
@@ -469,32 +479,32 @@ class _RisingPageState extends ConsumerState<_RisingPage> {
       return '粉丝增量暂缺';
     }
     final int delta = max(0, up.fans - seed.fans);
-    if (delta <= 0) return '暂无新增 · 持续追踪中';
+    if (delta <= 0) return '暂无新增 · 追踪中';
     final int days = _snapshotDays(seed, nowSec).round();
     final String period = days <= 1 ? '较快照' : '近 $days 天';
-    return '$period +${fmtCount(delta)} 粉';
+    return '$period +${fmtCount(delta)}粉';
   }
 
   @override
   Widget build(BuildContext context) {
     final AsyncValue<List<FeaturedUp>> upsAsync = ref.watch(risingUpsProvider);
-    final AsyncValue<List<RisingDynamic>> dynAsync = ref.watch(
-      risingDynamicsProvider,
-    );
-    final AsyncValue<Map<String, RisingInsight>> insightsAsync = ref.watch(
-      risingInsightsProvider,
-    );
     final AsyncValue<List<RisingSeed>> seedsAsync = ref.watch(
       risingSeedsProvider,
     );
-    final List<FeaturedUp> ups = upsAsync.asData?.value ?? const <FeaturedUp>[];
     final List<RisingSeed> seeds =
         seedsAsync.asData?.value ?? const <RisingSeed>[];
+    final List<FeaturedUp> ups = upsAsync.asData?.value ?? _seedFallback(seeds);
     final Map<String, RisingSeed> seedByMid = <String, RisingSeed>{
       for (final RisingSeed seed in seeds) seed.mid: seed,
     };
+
+    final bool trackingInsights =
+        _metric == _RisingMetric.likes || _metric == _RisingMetric.interactions;
+    final AsyncValue<Map<String, RisingInsight>>? insightsAsync =
+        trackingInsights ? ref.watch(risingInsightsProvider) : null;
     final Map<String, RisingInsight> insights =
-        insightsAsync.asData?.value ?? const <String, RisingInsight>{};
+        insightsAsync?.asData?.value ?? const <String, RisingInsight>{};
+
     final List<String> sectors = <String>['全部'];
     for (final RisingSeed seed in seeds) {
       if (seed.sector.isNotEmpty && !sectors.contains(seed.sector)) {
@@ -504,17 +514,7 @@ class _RisingPageState extends ConsumerState<_RisingPage> {
     final String sector = sectors.contains(_sector) ? _sector : '全部';
     final int nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
-    List<RisingDynamic> visibleDynamics =
-        (dynAsync.asData?.value ?? const <RisingDynamic>[])
-            .where(
-              (RisingDynamic d) =>
-                  sector == '全部' ||
-                  (seedByMid[d.mid]?.sector ?? '其他') == sector,
-            )
-            .take(8)
-            .toList();
-
-    List<FeaturedUp> filtered = ups
+    final List<FeaturedUp> filtered = ups
         .where(
           (FeaturedUp up) =>
               sector == '全部' || (seedByMid[up.mid]?.sector ?? '其他') == sector,
@@ -550,39 +550,19 @@ class _RisingPageState extends ConsumerState<_RisingPage> {
         case _RisingMetric.likes:
           final RisingInsight? ins = insights[up.mid];
           if (ins == null || !ins.hasData) {
-            return insightsAsync.isLoading ? '正在统计近作点赞…' : '近作点赞数据暂缺';
+            return (insightsAsync?.isLoading ?? false) ? '正在统计近期点赞…' : '近作数据暂缺';
           }
           return '日均赞 ${fmtCount(ins.likePerDay.round())} · 赞播比 ${(ins.likeRate * 100).toStringAsFixed(0)}%';
         case _RisingMetric.interactions:
           final RisingInsight? ins = insights[up.mid];
           if (ins == null || !ins.hasData) {
-            return insightsAsync.isLoading ? '正在统计近作互动…' : '近作互动数据暂缺';
+            return (insightsAsync?.isLoading ?? false) ? '正在统计近期互动…' : '近作数据暂缺';
           }
           return '日均互动 ${fmtCount(ins.interactPerDay.round())} · 互动率 ${(ins.interactRate * 100).toStringAsFixed(0)}%';
       }
     }
 
-    final String heading;
-    final String sub;
-    switch (_metric) {
-      case _RisingMetric.all:
-        heading = '新晋名单';
-        sub =
-            '${filtered.length} 位${sector == '全部' ? '' : ' · $sector'} · 粉丝与获赞实时刷新';
-        break;
-      case _RisingMetric.fans:
-        heading = '涨粉快榜';
-        sub = '${filtered.length} 位 · 按较快照新增粉丝排序';
-        break;
-      case _RisingMetric.likes:
-        heading = '点赞快榜';
-        sub = '${filtered.length} 位 · 按最近投稿日均点赞排序';
-        break;
-      case _RisingMetric.interactions:
-        heading = '互动快榜';
-        sub = '${filtered.length} 位 · 按最近投稿日均互动排序';
-        break;
-    }
+    final bool busy = upsAsync.isLoading || (insightsAsync?.isLoading ?? false);
 
     return CustomScrollView(
       key: const PageStorageKey<String>('scroll_rising'),
@@ -599,100 +579,24 @@ class _RisingPageState extends ConsumerState<_RisingPage> {
             onShuffle: () {},
           ),
         ),
-        const SliverToBoxAdapter(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(14, 0, 14, 8),
-            child: Text(
-              '按分区看新人：涨粉快、点赞快、互动快；涨粉按较快照新增粉丝统计，点赞与互动取最近 2 条投稿的日均值。',
-              style: TextStyle(
-                fontSize: 11,
-                height: 1.5,
-                color: AppColors.tertiary,
-              ),
-            ),
-          ),
-        ),
-        if (sectors.length > 1)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
-              child: _RisingFilterRows(
-                sectors: sectors,
-                sector: sector,
-                metric: _metric,
-                onSector: (String value) => setState(() => _sector = value),
-                onMetric: (_RisingMetric value) =>
-                    setState(() => _metric = value),
-              ),
-            ),
-          ),
-        SliverToBoxAdapter(
-          child: _RisingDynamicsSection(
-            dynAsync: dynAsync,
-            items: visibleDynamics,
-            sectorLabel: sector,
-            onRetry: () {
-              ref.invalidate(risingDynamicsProvider);
-              ref.invalidate(risingInsightsProvider);
-            },
-          ),
-        ),
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: <Widget>[
-                Text(
-                  heading,
-                  style: const TextStyle(
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.ink,
-                    height: 1.2,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    ups.isNotEmpty ? sub : '正在刷新实时资料…',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 10.5,
-                      color: AppColors.tertiary,
-                      height: 1.2,
-                    ),
-                  ),
-                ),
-              ],
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+            child: _RisingToolbar(
+              sectors: sectors,
+              sector: sector,
+              metric: _metric,
+              busy: busy,
+              onSector: (String value) => setState(() => _sector = value),
+              onMetric: (_RisingMetric value) =>
+                  setState(() => _metric = value),
             ),
           ),
         ),
-        if (upsAsync.isLoading && !upsAsync.hasValue)
+        if (filtered.isEmpty)
           const SliverToBoxAdapter(
             child: Padding(
-              padding: EdgeInsets.symmetric(vertical: 40),
-              child: Center(child: CircularProgressIndicator(strokeWidth: 2.2)),
-            ),
-          )
-        else if (upsAsync.hasError && !upsAsync.hasValue)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 28),
-              child: Center(
-                child: TextButton(
-                  onPressed: () => ref.invalidate(risingUpsProvider),
-                  child: const Text('新晋榜单加载失败，点击重试'),
-                ),
-              ),
-            ),
-          )
-        else if (filtered.isEmpty)
-          const SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.symmetric(vertical: 28),
+              padding: EdgeInsets.symmetric(vertical: 32),
               child: Center(
                 child: Text(
                   '这个分区暂时没有新晋 UP 主',
@@ -705,9 +609,9 @@ class _RisingPageState extends ConsumerState<_RisingPage> {
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(14, 0, 14, 0),
             sliver: SliverGrid(
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 2,
-                mainAxisExtent: _metric == _RisingMetric.all ? 144 : 162,
+                mainAxisExtent: 86,
                 crossAxisSpacing: 10,
                 mainAxisSpacing: 10,
               ),
@@ -716,38 +620,46 @@ class _RisingPageState extends ConsumerState<_RisingPage> {
                 int index,
               ) {
                 final FeaturedUp up = filtered[index];
-                return _UpGridCard(
+                return RisingCard(
                   up: up,
-                  loggedIn: widget.loggedIn,
-                  metricText: metricTextFor(up),
+                  note: metricTextFor(up),
+                  onTap: () => context.push(
+                    Uri(
+                      path: '/up/${up.mid}',
+                      queryParameters: <String, String>{'name': up.name},
+                    ).toString(),
+                  ),
                 );
               }, childCount: filtered.length),
             ),
           ),
-        const SliverToBoxAdapter(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(14, 18, 14, 28),
-            child: Text(
-              '新晋名单由 2025 百大新面孔、年度新人，以及 2026-12 B 站热门榜中近期表现突出的成长型创作者组成，共 40 位、五个分区各 8 位；分区为策展归类，头像、粉丝、获赞与投稿实时读取。涨粉速度按当前粉丝较快照的增量计算，新增 UP 自 2026-12-22 起开始追踪；点赞 / 互动速度为最近 2 条投稿的日均值，互动含点赞、投币、收藏、评论、弹幕与分享。',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 9.5,
-                color: AppColors.tertiary,
-                height: 1.45,
+        if (upsAsync.hasError && !upsAsync.hasValue)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Center(
+                child: TextButton(
+                  onPressed: () => ref.invalidate(risingUpsProvider),
+                  child: const Text(
+                    '实时资料刷新失败，点击重试',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                ),
               ),
             ),
           ),
-        ),
+        const SliverToBoxAdapter(child: SizedBox(height: 24)),
       ],
     );
   }
 }
 
-class _RisingFilterRows extends StatelessWidget {
-  const _RisingFilterRows({
+class _RisingToolbar extends StatelessWidget {
+  const _RisingToolbar({
     required this.sectors,
     required this.sector,
     required this.metric,
+    required this.busy,
     required this.onSector,
     required this.onMetric,
   });
@@ -755,50 +667,16 @@ class _RisingFilterRows extends StatelessWidget {
   final List<String> sectors;
   final String sector;
   final _RisingMetric metric;
+  final bool busy;
   final ValueChanged<String> onSector;
   final ValueChanged<_RisingMetric> onMetric;
 
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        _RisingFilterRow(
-          label: '分区',
-          options: <String, String>{for (final String s in sectors) s: s},
-          selected: sector,
-          onSelected: onSector,
-        ),
-        _RisingFilterRow(
-          label: '看榜',
-          options: const <String, String>{
-            'all': '综合',
-            'fans': '涨粉快',
-            'likes': '点赞快',
-            'interactions': '互动快',
-          },
-          selected: metric.name,
-          onSelected: (String value) {
-            onMetric(_RisingMetric.values.firstWhere((m) => m.name == value));
-          },
-        ),
-      ],
-    );
-  }
-}
-
-class _RisingFilterRow extends StatelessWidget {
-  const _RisingFilterRow({
-    required this.label,
-    required this.options,
-    required this.selected,
-    required this.onSelected,
-  });
-
-  final String label;
-  final Map<String, String> options;
-  final String selected;
-  final ValueChanged<String> onSelected;
+  static const Map<_RisingMetric, String> _labels = <_RisingMetric, String>{
+    _RisingMetric.all: '综合',
+    _RisingMetric.fans: '涨粉快',
+    _RisingMetric.likes: '点赞快',
+    _RisingMetric.interactions: '互动快',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -806,380 +684,175 @@ class _RisingFilterRow extends StatelessWidget {
       height: 30,
       child: Row(
         children: <Widget>[
-          SizedBox(
-            width: 34,
-            child: Text(
-              label,
-              style: const TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                color: AppColors.tertiary,
-              ),
-            ),
-          ),
+          _SectorPicker(sectors: sectors, sector: sector, onSelected: onSector),
+          const SizedBox(width: 12),
           Expanded(
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               physics: const BouncingScrollPhysics(),
               child: Row(
                 children: <Widget>[
-                  for (final MapEntry<String, String> entry in options.entries)
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => onSelected(entry.key),
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 16, top: 4),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Text(
-                              entry.value,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: entry.key == selected
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                                color: entry.key == selected
-                                    ? AppColors.pinkDark
-                                    : AppColors.muted,
-                                height: 1.2,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Container(
-                              width: entry.key == selected ? 14 : 0,
-                              height: 2,
-                              decoration: BoxDecoration(
-                                color: AppColors.pink,
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                  for (final MapEntry<_RisingMetric, String> entry
+                      in _labels.entries)
+                    _RisingMetricTab(
+                      label: entry.value,
+                      selected: metric == entry.key,
+                      onTap: () => onMetric(entry.key),
                     ),
                 ],
               ),
             ),
           ),
+          if (busy)
+            const Padding(
+              padding: EdgeInsets.only(left: 4),
+              child: SizedBox(
+                width: 11,
+                height: 11,
+                child: CircularProgressIndicator(
+                  strokeWidth: 1.5,
+                  color: AppColors.tertiary,
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 }
 
-class _RisingDynamicsSection extends StatelessWidget {
-  const _RisingDynamicsSection({
-    required this.dynAsync,
-    required this.items,
-    required this.sectorLabel,
-    required this.onRetry,
+class _SectorPicker extends StatelessWidget {
+  const _SectorPicker({
+    required this.sectors,
+    required this.sector,
+    required this.onSelected,
   });
 
-  final AsyncValue<List<RisingDynamic>> dynAsync;
-  final List<RisingDynamic> items;
-  final String sectorLabel;
-  final VoidCallback onRetry;
+  final List<String> sectors;
+  final String sector;
+  final ValueChanged<String> onSelected;
 
   @override
   Widget build(BuildContext context) {
-    if (dynAsync.isLoading && !dynAsync.hasValue) {
-      return const SizedBox(
-        height: 64,
-        child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-      );
-    }
-    if (dynAsync.hasError && !dynAsync.hasValue) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(6),
-            onTap: onRetry,
-            child: const Padding(
-              padding: EdgeInsets.symmetric(vertical: 4),
-              child: Text(
-                '最新投稿加载失败，点击重试',
-                style: TextStyle(fontSize: 11.5, color: AppColors.muted),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-    final String hint = sectorLabel == '全部'
-        ? '近期投稿 · 点封面播放 · 可做字幕 / 弹幕分析或加入音乐库'
-        : '$sectorLabel分区近期投稿 · 点封面播放 · 可做字幕 / 弹幕分析或加入音乐库';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 2, 14, 0),
-          child: Row(
-            children: <Widget>[
-              const Text(
-                '新晋动态',
-                style: TextStyle(
-                  fontSize: 15.5,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.ink,
-                  height: 1.2,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  hint,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 10.5,
-                    color: AppColors.tertiary,
-                    height: 1.2,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 9),
-        if (items.isEmpty)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(14, 2, 14, 10),
-            child: Text(
-              '这个分区暂时没有新的投稿动态',
-              style: TextStyle(fontSize: 11, color: AppColors.tertiary),
-            ),
-          )
-        else
-          SizedBox(
-            height: 176,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              itemCount: items.length,
-              separatorBuilder: (BuildContext context, int index) =>
-                  const SizedBox(width: 10),
-              itemBuilder: (BuildContext context, int index) =>
-                  _RisingDynamicCard(item: items[index]),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-class _RisingDynamicCard extends StatelessWidget {
-  const _RisingDynamicCard({required this.item});
-
-  final RisingDynamic item;
-
-  void _openVideo() {
-    if (item.video.bvid.isEmpty) return;
-    openBilibiliVideo(item.video.bvid);
-  }
-
-  
-  void _openUp(BuildContext context) {
-    context.push(
-      Uri(
-        path: '/up/${item.mid}',
-        queryParameters: <String, String>{'name': item.upName},
-      ).toString(),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final String date = fmtDate(item.video.created);
-    final String shortDate = date.length >= 10 ? date.substring(5) : date;
-    return SizedBox(
-      width: 164,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: _openVideo,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    return PopupMenuButton<String>(
+      initialValue: sector,
+      onSelected: onSelected,
+      tooltip: '按分区筛选',
+      position: PopupMenuPosition.under,
+      color: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      elevation: 4,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: AppColors.borderSoft, width: 0.8),
+      ),
+      padding: EdgeInsets.zero,
+      itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+        for (final String item in sectors)
+          PopupMenuItem<String>(
+            value: item,
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
               children: <Widget>[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: <Widget>[
-                        const ColoredBox(color: Color(0xFFE7ECF0)),
-                        if (item.video.pic.isNotEmpty)
-                          CachedImage(
-                            item.video.pic,
-                            fit: BoxFit.cover,
-                            cacheWidth: 360,
-                            errorBuilder:
-                                (
-                                  BuildContext context,
-                                  Object error,
-                                  StackTrace? stack,
-                                ) => const Icon(
-                                  Icons.ondemand_video_rounded,
-                                  size: 26,
-                                  color: AppColors.tertiary,
-                                ),
-                          )
-                        else
-                          const Icon(
-                            Icons.ondemand_video_rounded,
-                            size: 26,
-                            color: AppColors.tertiary,
-                          ),
-                        Center(
-                          child: Container(
-                            width: 30,
-                            height: 30,
-                            decoration: const BoxDecoration(
-                              color: Color(0x66000000),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.play_arrow_rounded,
-                              size: 21,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                        if (item.video.length > 0)
-                          Positioned(
-                            right: 5,
-                            bottom: 5,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0x99000000),
-                                borderRadius: BorderRadius.circular(5),
-                              ),
-                              child: Text(
-                                fmtDuration(item.video.length),
-                                style: const TextStyle(
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.white,
-                                  height: 1.15,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 6),
                 SizedBox(
-                  height: 31,
-                  child: Text(
-                    item.video.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.ink,
-                      height: 1.32,
-                    ),
+                  width: 16,
+                  child: item == sector
+                      ? const Icon(
+                          Icons.check_rounded,
+                          size: 14,
+                          color: AppColors.pinkDark,
+                        )
+                      : null,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  item == '全部' ? '全部分区' : item,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: item == sector
+                        ? FontWeight.w700
+                        : FontWeight.w500,
+                    color: item == sector ? AppColors.pinkDark : AppColors.ink,
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 3),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => _openUp(context),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Text(
-                      '@${item.upName}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.muted,
-                        height: 1.2,
-                      ),
-                    ),
-                  ),
-                ),
+      ],
+      child: Container(
+        height: 28,
+        padding: const EdgeInsets.only(left: 10, right: 4),
+        decoration: BoxDecoration(
+          color: AppColors.surfaceSoft,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              sector == '全部' ? '全部分区' : sector,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: AppColors.ink,
+                height: 1.15,
               ),
-              const SizedBox(width: 4),
-              Text(
-                shortDate,
-                style: const TextStyle(
-                  fontSize: 9.5,
-                  color: AppColors.tertiary,
-                  height: 1.2,
-                ),
+            ),
+            const Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 16,
+              color: AppColors.muted,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RisingMetricTab extends StatelessWidget {
+  const _RisingMetricTab({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.only(right: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? AppColors.pinkDark : AppColors.muted,
+                height: 1.2,
               ),
-            ],
-          ),
-          const SizedBox(height: 2),
-          Row(
-            children: <Widget>[
-              VideoCardActions(
-                compact: true,
-                bvid: item.video.bvid,
-                title: item.video.title,
-                owner: item.upName,
-                cover: item.video.pic,
-                durationSec: item.video.length,
+            ),
+            const SizedBox(height: 4),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              width: selected ? 16 : 0,
+              height: 2,
+              decoration: BoxDecoration(
+                color: AppColors.pink,
+                borderRadius: BorderRadius.circular(2),
               ),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: _openVideo,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            const Icon(
-                              Icons.play_arrow_rounded,
-                              size: 13,
-                              color: AppColors.muted,
-                            ),
-                            const SizedBox(width: 1),
-                            Text(
-                              fmtCount(item.video.play),
-                              style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.muted,
-                                height: 1.1,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1249,18 +922,29 @@ class _Header extends StatelessWidget {
                   child: TextField(
                     controller: input,
                     textInputAction: TextInputAction.search,
+                    textAlignVertical: TextAlignVertical.center,
                     onSubmitted: (_) => onSubmit(),
-                    style: const TextStyle(fontSize: 13, color: AppColors.ink),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      height: 1.2,
+                      color: AppColors.ink,
+                    ),
                     decoration: const InputDecoration(
+                      isDense: true,
                       hintText: '粘贴主页链接 / UID / BV 号',
                       hintStyle: TextStyle(
                         fontSize: 12.5,
+                        height: 1.2,
                         color: AppColors.tertiary,
                       ),
                       contentPadding: EdgeInsets.symmetric(
                         horizontal: 12,
-                        vertical: 9,
+                        vertical: 11,
                       ),
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
                     ),
                   ),
                 ),
@@ -1808,7 +1492,7 @@ class _InfoSheet extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             const Text(
-              '头部名单从各分区挑选 36 位有代表性的头部账号（影视飓风只保留主账号，不再混入矩阵子账号）；左右滑动页面即可切换分类。「新晋/涨粉」分类收录 40 位创作者：2025 百大新面孔、年度新人，以及 2026-12 B 站热门榜中近期表现突出的成长型 UP 主，游戏 / 知识 / 科技 / 动画 / 生活五个分区各 8 位；可切到「涨粉快 / 点赞快 / 互动快」看榜，实时刷新头像、粉丝与获赞，并展示他们的最新投稿，点视频卡片下方的「字幕 / 弹幕 / 音乐」可直接拆解作品或加入音乐库。',
+              '头部名单从 8 个分区各挑选 10 位有代表性的头部账号，共 80 位（影视飓风只保留主账号，不再混入矩阵子账号）；左右滑动页面即可切换分类。「新晋/涨粉」分类收录 40 位创作者：2025 百大新面孔、年度新人，以及 2026-12 B 站热门榜中近期表现突出的成长型 UP 主，游戏 / 知识 / 科技 / 动画 / 生活五个分区各 8 位；可用分区下拉和「综合 / 涨粉快 / 点赞快 / 互动快」看榜，头像、粉丝与获赞会实时刷新。',
               style: TextStyle(
                 fontSize: 12.5,
                 height: 1.65,
@@ -1817,7 +1501,7 @@ class _InfoSheet extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             const Text(
-              '头部名单的头像、粉丝与获赞为 2026-12 离线快照；新晋榜与进入 UP 主页后会读取实时公开数据。涨粉快按当前粉丝较快照的增量排序，新加入的成长型 UP 从首次记录（2026-12-22）起开始追踪，后续打开会逐步显示新增粉丝；点赞快 / 互动快取每位 UP 最近 2 条投稿的公开互动统计（点赞、投币、收藏、评论、弹幕、分享），按发布时间折算成日均值排序。',
+              '头部名单的头像、粉丝与获赞为 2026-12 离线快照；新晋榜与进入 UP 主页后会读取实时公开数据，加载前先展示离线快照。涨粉快按当前粉丝较快照的增量排序，新加入的成长型 UP 从首次记录（2026-12-22）起开始追踪；点赞快 / 互动快在切换到对应榜单时读取最近 2 条投稿的公开互动统计（点赞、投币、收藏、评论、弹幕、分享），按发布时间折算成日均值排序。',
               style: TextStyle(
                 fontSize: 11,
                 height: 1.55,

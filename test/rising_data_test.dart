@@ -12,7 +12,31 @@ void main() {
     final String raw = await rootBundle.loadString('assets/data/featured.json');
     final Map<String, dynamic> json = jsonDecode(raw) as Map<String, dynamic>;
     final List<dynamic> ups = json['ups'] as List<dynamic>;
-    expect(ups.length, 36);
+    expect(ups.length, 80);
+    final Map<String, int> tagCounts = <String, int>{};
+    for (final dynamic e in ups) {
+      final Map<String, dynamic> m = Map<String, dynamic>.from(e as Map);
+      final String tag = '${m['tag'] ?? ''}';
+      expect(tag.isNotEmpty, isTrue);
+      expect('${m['mid'] ?? ''}'.isNotEmpty, isTrue);
+      expect('${m['name'] ?? ''}'.isNotEmpty, isTrue);
+      expect('${m['face'] ?? ''}'.startsWith('https://'), isTrue);
+      expect('${m['reason'] ?? ''}'.isNotEmpty, isTrue);
+      tagCounts[tag] = (tagCounts[tag] ?? 0) + 1;
+    }
+    expect(tagCounts.length, 8);
+    for (final String tag in <String>[
+      '科技数码',
+      'AI/编程',
+      '知识科普',
+      '生活美食',
+      '影视解说',
+      '游戏',
+      '财经商业',
+      '动画/音乐',
+    ]) {
+      expect(tagCounts[tag], 10, reason: '$tag 应有 10 位头部 UP 主');
+    }
     final List<dynamic> ysjf = ups
         .where((dynamic e) => (e as Map)['mid'] == '946974')
         .toList();
