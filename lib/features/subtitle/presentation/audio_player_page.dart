@@ -807,11 +807,18 @@ class _AudioPlayerPageState extends ConsumerState<AudioPlayerPage> {
                 cues: cues,
                 activeIndex: activeCue,
                 onSeek: (double from) {
-                  unawaited(
-                    ref
-                        .read(musicPlayerProvider.notifier)
-                        .seek(Duration(milliseconds: (from * 1000).round())),
+                  final MusicPlayerController controller = ref.read(
+                    musicPlayerProvider.notifier,
                   );
+                  unawaited(() async {
+                    await controller.seek(
+                      Duration(milliseconds: (from * 1000).round()),
+                    );
+                    if (!mounted) return;
+                    if (!ref.read(musicPlayerProvider).playing) {
+                      await controller.play();
+                    }
+                  }());
                 },
                 onCollapse: () {
                   if (mounted) setState(() => _showFullLyrics = false);
@@ -1551,9 +1558,11 @@ class _FullLyricsList extends StatefulWidget {
 }
 
 class _FullLyricsListState extends State<_FullLyricsList> {
-  static const double _indicatorGap = 5;
-  static const double _indicatorHeight = 2.5;
-  static const double _itemPadding = 18;
+  static const double _rowMarginH = 4;
+  static const double _rowMarginV = 3;
+  static const double _rowPaddingH = 10;
+  static const double _rowPaddingV = 10;
+  static const double _sideWidth = 44;
   static const double _collapsePull = 52;
 
   final ScrollController _controller = ScrollController();
@@ -1603,8 +1612,18 @@ class _FullLyricsListState extends State<_FullLyricsList> {
           height: 1.5,
         );
 
+  static String _formatTime(double seconds) {
+    final int total = seconds.isFinite && seconds > 0 ? seconds.round() : 0;
+    final int minutes = total ~/ 60;
+    final int secs = total % 60;
+    return '${minutes.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+  }
+
   _LyricMetrics _measure(double width, TextScaler textScaler) {
-    final double maxWidth = math.max(80.0, width - 24);
+    final double maxWidth = math.max(
+      80.0,
+      width - (_rowMarginH * 2 + _rowPaddingH * 2 + _sideWidth * 2),
+    );
     final List<double> heights = <double>[];
     final List<double> offsets = <double>[];
     double y = 0;
@@ -1619,8 +1638,7 @@ class _FullLyricsListState extends State<_FullLyricsList> {
         ellipsis: '…',
         textScaler: textScaler,
       )..layout(maxWidth: maxWidth);
-      final double h =
-          painter.height + _indicatorGap + _indicatorHeight + _itemPadding;
+      final double h = painter.height + _rowPaddingV * 2 + _rowMarginV * 2;
       heights.add(h);
       offsets.add(y);
       y += h;
@@ -1807,32 +1825,69 @@ class _FullLyricsListState extends State<_FullLyricsList> {
                   child: SizedBox(
                     height: metrics.heights[i],
                     child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
+                      child: Container(
+                        margin: const EdgeInsets.symmetric(
+                          horizontal: _rowMarginH,
+                          vertical: _rowMarginV,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: _rowPaddingH,
+                          vertical: _rowPaddingV,
+                        ),
+                        decoration: BoxDecoration(
+                          color: active
+                              ? const Color(0x0D111111)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
                           children: <Widget>[
-                            AnimatedDefaultTextStyle(
-                              duration: const Duration(milliseconds: 220),
-                              curve: Curves.easeOut,
-                              style: _style(active),
-                              child: Text(
-                                cue.content.trim(),
-                                textAlign: TextAlign.center,
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
+                            SizedBox(
+                              width: _sideWidth,
+                              child: Opacity(
+                                opacity: active ? 1 : 0,
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      _formatTime(cue.from),
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.tertiary.withValues(
+                                          alpha: 0.9,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
-                            const SizedBox(height: _indicatorGap),
-                            AnimatedOpacity(
-                              duration: const Duration(milliseconds: 180),
-                              opacity: active ? 1 : 0,
-                              child: Container(
-                                width: 22,
-                                height: _indicatorHeight,
-                                decoration: BoxDecoration(
-                                  color: AppColors.pink,
-                                  borderRadius: BorderRadius.circular(100),
+                            Expanded(
+                              child: DefaultTextStyle(
+                                style: _style(active),
+                                child: Text(
+                                  cue.content.trim(),
+                                  textAlign: TextAlign.center,
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                            SizedBox(
+                              width: _sideWidth,
+                              child: Opacity(
+                                opacity: active ? 1 : 0,
+                                child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Icon(
+                                    Icons.play_arrow_rounded,
+                                    size: 20,
+                                    color: AppColors.ink.withValues(
+                                      alpha: 0.55,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
